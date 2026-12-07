@@ -472,10 +472,9 @@ packages:
   in_app_purchase_android:
     dependency: "direct overridden"
     description:
-      name: in_app_purchase_android
-      sha256: b76ab601573f8a848e72d015496257235066ba3479bef6300482239f417e0d72
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/in_app_purchase_android"
+      relative: true
+    source: path
     version: "0.5.5"
   in_app_purchase_platform_interface:
     dependency: transitive
