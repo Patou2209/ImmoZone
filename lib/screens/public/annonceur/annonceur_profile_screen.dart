@@ -1,4 +1,3 @@
-import 'dart:convert';
 import '../../../core/utils/share_helper.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
@@ -7,6 +6,7 @@ import '../../../core/widgets/immozone_app_bar.dart';
 import '../../../models/property_model.dart';
 import '../../../services/data_service.dart';
 import '../property_detail/property_detail_screen.dart';
+import '../../../core/widgets/property_image.dart';
 
 /// Écran public du profil d'un annonceur.
 /// Affiche : photo / initiales, nom, message d'accueil, catégorie,
@@ -75,7 +75,7 @@ class _AnnonceurProfileScreenState extends State<AnnonceurProfileScreen> {
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
         final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         inner = Image.memory(bytes, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initialsText(initials, radius));
       } catch (_) {
@@ -128,7 +128,7 @@ class _AnnonceurProfileScreenState extends State<AnnonceurProfileScreen> {
               try {
                 final b64 = avatarData.contains(',')
                     ? avatarData.split(',').last : avatarData;
-                final bytes = base64Decode(b64);
+                final bytes = PropertyImage.bytesFor(b64);
                 return Image.memory(bytes, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);

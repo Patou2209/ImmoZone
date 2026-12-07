@@ -101,6 +101,18 @@ class PropertyProvider extends ChangeNotifier {
     _applyFilters();
   }
 
+  /// ⚡ PERF (phase 1) : si rien n'est encore affiché, montre tout de suite
+  /// les annonces du cache local Firestore (session précédente). Le
+  /// chargement serveur qui suit les remplace par les données fraîches.
+  Future<void> _showCachedFirst() async {
+    if (_properties.isNotEmpty) return;
+    final cached = await _dataService.fetchCachedFirstPage();
+    if (cached.isEmpty || _properties.isNotEmpty) return;
+    _setProperties(cached);
+    _isLoading = false;
+    notifyListeners();
+  }
+
   Future<void> _enrichAvatarsInBackground() async {
     final gen = _propsGeneration;
     try {
@@ -115,6 +127,7 @@ class PropertyProvider extends ChangeNotifier {
   Future<void> loadPropertiesProgressive() async {
     _isLoading = true;
     _historiqueMode = false;
+    await _showCachedFirst();
     try {
       // Phase 1 — rapide : uniquement Maison / Villa (catégorie par défaut)
       final priority = await _dataService.getPriorityProperties();
@@ -211,6 +224,7 @@ class PropertyProvider extends ChangeNotifier {
       return;
     }
     _isLoading = true;
+    await _showCachedFirst();
     // Pas de notifyListeners() ici — on n'annonce PAS le début du chargement
     // pour éviter un premier rendu "vide" qui cause le tremblement visuel.
     try {

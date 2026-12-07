@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/ad_model.dart';
 import '../../../services/data_service.dart';
+import '../../../core/widgets/property_image.dart';
 
 class AdminAdsScreen extends StatefulWidget {
   const AdminAdsScreen({super.key});
@@ -440,7 +441,7 @@ class _AdTile extends StatelessWidget {
         (src.length > 200 && !src.startsWith('http'))) {
       try {
         final b64 = src.contains(',') ? src.split(',').last : src;
-        return Image.memory(base64Decode(b64), fit: BoxFit.cover,
+        return Image.memory(PropertyImage.bytesFor(b64), fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _thumbFallback());
       } catch (_) {
         return _thumbFallback();
@@ -870,7 +871,7 @@ class _AdFormSheetState extends State<_AdFormSheet> {
             ? _imageBase64.split(',').last
             : _imageBase64;
         return Image.memory(
-          base64Decode(b64),
+          PropertyImage.bytesFor(b64),
           width: double.infinity,
           height: 160,
           fit: BoxFit.cover,

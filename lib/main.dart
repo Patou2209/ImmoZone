@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'web_storage_helper.dart' if (dart.library.io) 'web_storage_helper_stub.dart' as ws;
@@ -130,9 +129,29 @@ String _getInitialLocation() {
     } catch (_) {
       // Pas de localStorage (SSR, incognito strict) → splash normal
     }
+  } else {
+    // ⚡ PERF (phase 1) : MOBILE — utilisateur déjà connecté (session +
+    // profil en cache SharedPreferences, préchauffés avant runApp) → on
+    // SAUTE le splash et on va directement sur la bonne page. Le profil est
+    // restauré instantanément depuis le cache (AuthProvider.checkAuth étape 0)
+    // puis rafraîchi depuis Firestore en arrière-plan.
+    try {
+      final ds = DataService();
+      final cached = ds.getCachedUser();
+      if (ds.isLoggedIn && ds.currentUserId.isNotEmpty && cached != null) {
+        _skipSplash = true;
+        return cached.isAdminRole ? '/admin' : '/public';
+      }
+    } catch (_) {
+      // Cache illisible → splash normal
+    }
   }
   return '/';
 }
+
+// Vrai si le splash a été sauté (utilisateur mobile déjà connecté) : la
+// session doit alors être restaurée dès la création de l'AuthProvider.
+bool _skipSplash = false;
 
 // ── GoRouter — gère le deep-linking web de façon fiable ───────────────────
 final _router = GoRouter(
@@ -188,7 +207,14 @@ class ImmoZoneApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) {
+          final auth = AuthProvider();
+          // Splash sauté → restaurer la session tout de suite (étape 0 de
+          // checkAuth = lecture du cache, synchrone) pour que l'accueil
+          // s'affiche directement avec l'utilisateur connecté.
+          if (_skipSplash) auth.checkAuth().ignore();
+          return auth;
+        }),
         ChangeNotifierProvider(create: (_) => PropertyProvider()),
         ChangeNotifierProvider(create: (_) => MessageProvider()),
       ],
@@ -204,65 +230,8 @@ class ImmoZoneApp extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        // ── UX GLOBAL (v1.4.6) : retour haptique sur CHAQUE tap ────────────
-        // Petite vibration à chaque clic (tap court sans déplacement =
-        // pas de vibration pendant le scroll). L'utilisateur sent que son
-        // clic a été pris en compte, plus besoin de cliquer plusieurs fois.
-        builder: (context, child) =>
-            _GlobalTapFeedback(child: child ?? const SizedBox.shrink()),
         routerConfig: _router,
       ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// _GlobalTapFeedback — retour haptique global sur chaque tap (v1.4.6)
-// Un Listener transparent au-dessus de toute l'app : à chaque tap COURT et
-// SANS déplacement (donc pas pendant un scroll/swipe), déclenche une petite
-// vibration système (HapticFeedback.selectionClick — discrète).
-// Zéro impact sur les gestes : le Listener n'intercepte rien, il écoute.
-// ═══════════════════════════════════════════════════════════════════════════
-class _GlobalTapFeedback extends StatefulWidget {
-  final Widget child;
-  const _GlobalTapFeedback({required this.child});
-
-  @override
-  State<_GlobalTapFeedback> createState() => _GlobalTapFeedbackState();
-}
-
-class _GlobalTapFeedbackState extends State<_GlobalTapFeedback> {
-  Offset? _downPosition;
-  DateTime? _downTime;
-
-  void _onPointerDown(PointerDownEvent e) {
-    _downPosition = e.position;
-    _downTime = DateTime.now();
-  }
-
-  void _onPointerUp(PointerUpEvent e) {
-    final down = _downPosition;
-    final time = _downTime;
-    _downPosition = null;
-    _downTime = null;
-    if (down == null || time == null) return;
-
-    // Tap court (< 350 ms) et quasi immobile (< 12 px) → c'est un CLIC,
-    // pas un scroll ni un appui long.
-    final moved = (e.position - down).distance;
-    final elapsed = DateTime.now().difference(time).inMilliseconds;
-    if (moved < 12 && elapsed < 350) {
-      HapticFeedback.selectionClick();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onPointerDown,
-      onPointerUp: _onPointerUp,
-      child: widget.child,
     );
   }
 }
@@ -319,16 +288,18 @@ class _SplashScreenState extends State<SplashScreen> {
       // phase 2 = toutes les annonces en arrière-plan.
       propProvider.loadPropertiesProgressive().ignore();
     } else {
-      // ── MOBILE : splash Flutter (logo + slogan) — minimum 3 secondes.
+      // ── MOBILE : splash Flutter (logo + slogan) — minimum 2 secondes.
+      // (Utilisateur déjà connecté : le splash n'est jamais affiché, voir
+      // _getInitialLocation.)
       // Les annonces se chargent PENDANT le splash (non bloquant) : au moment
       // de naviguer, le cache DataService est déjà chaud → accueil + stats
       // s'affichent avec de vraies données. On attend :
-      //   1. un minimum de 3 s (demande produit : affichage du logo) ;
+      //   1. un minimum de 2 s (demande produit : affichage du logo) ;
       //   2. l'auth (indispensable AVANT de naviguer — sinon la session est
       //      perdue sur connexion lente), plafonnée à 8 s.
       propProvider.loadPropertiesProgressive().ignore(); // pendant le splash
       await Future.wait([
-        Future.delayed(const Duration(seconds: 3)), // minimum splash
+        Future.delayed(const Duration(seconds: 2)), // minimum splash
         Future.any([
           auth.checkAuth(), // DOIT finir avant navigation (session)
           Future.delayed(const Duration(seconds: 8)), // plafond réseau lent

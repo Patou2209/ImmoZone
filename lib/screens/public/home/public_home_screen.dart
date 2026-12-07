@@ -856,6 +856,24 @@ class _HomeTabState extends State<_HomeTab>
   bool _filtersExpanded = false;
   bool _hasSearched = false; // true apres une vraie recherche
   List<AdModel> _liveAds = [];
+  // ⚡ PERF (phase 1) : debounce de la saisie (recherche + champs numériques)
+  // → un seul filtrage 300 ms après la dernière frappe, au lieu d'un rebuild
+  // complet de l'accueil à CHAQUE caractère.
+  Timer? _inputDebounce;
+  static const Duration _inputDebounceDelay = Duration(milliseconds: 300);
+  void _debounced(VoidCallback apply) {
+    _inputDebounce?.cancel();
+    _inputDebounce = Timer(_inputDebounceDelay, () {
+      if (mounted) setState(apply);
+    });
+  }
+  // ⚡ PERF (phase 1) : résultat du filtrage mémorisé — recalculé uniquement
+  // quand la liste du provider OU un critère de filtre change, plus à chaque
+  // build (avant : filtre + normalisation + tri de toutes les annonces à
+  // chaque rebuild, y compris ceux déclenchés par les avatars/pubs/chevrons).
+  List<PropertyModel>? _filterSource;
+  Object? _filterKey;
+  List<PropertyModel> _filterResult = const [];
   // Index de rotation des pubs — persisté entre sessions
   int _adRotationIndex = 0;
   static const _kAdRotKey = 'ad_rotation_index';
@@ -906,6 +924,7 @@ class _HomeTabState extends State<_HomeTab>
 
   @override
   void dispose() {
+    _inputDebounce?.cancel();
     _catAutoScrollTimer?.cancel();
     _catScrollCtrl.dispose();
     _modeCtrl.dispose();
@@ -1084,9 +1103,25 @@ class _HomeTabState extends State<_HomeTab>
   // Filtrer les annonces selon mode + categorie + filtres
   // Les annonces vendues/occupees restent visibles pendant 72h
   List<PropertyModel> get _filteredProperties {
-    final provider = context.read<PropertyProvider>();
+    final source = context.read<PropertyProvider>().properties;
+    final key = (
+      _activeMode, _selectedCategory, _country, _province, _city, _commune,
+      _searchQuery, _minPrice, _maxPrice, _minRooms, _minBaths,
+      _filterParking, _filterGroupeElec, _filterSecurite,
+      _minSeats, _maxSeats, _minBeds, _maxBeds,
+    );
+    if (identical(source, _filterSource) && key == _filterKey) {
+      return _filterResult;
+    }
+    _filterSource = source;
+    _filterKey = key;
+    _filterResult = _computeFilteredProperties(source);
+    return _filterResult;
+  }
+
+  List<PropertyModel> _computeFilteredProperties(List<PropertyModel> source) {
     final now = DateTime.now();
-    final all = provider.properties.where((p) {
+    final all = source.where((p) {
       // Annonces actives normales
       if (p.status == 'Actif' && !p.isSold && !p.isRented) return true;
       // Annonces vendues/occupees : visibles jusqu'a 72h apres fermeture
@@ -1456,7 +1491,7 @@ class _HomeTabState extends State<_HomeTab>
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
         final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         inner = Image.memory(bytes, width: 42, height: 42, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _topBarInitials(user));
       } catch (_) {
@@ -1789,7 +1824,7 @@ class _HomeTabState extends State<_HomeTab>
               ],
             ),
             child: TextField(
-              onChanged: (v) => setState(() {
+              onChanged: (v) => _debounced(() {
                 _searchQuery = v;
                 _displayCount = 4;
                 _hasSearched = v.isNotEmpty;
@@ -2357,7 +2392,16 @@ class _HomeTabState extends State<_HomeTab>
   Widget _numField(String label, String value, void Function(String) onChanged) {
     return TextField(
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      onChanged: (v) { onChanged(v); setState(() => _displayCount = 4); },
+      // onChanged appelle déjà setState → on le lance APRÈS le délai, hors
+      // du callback de setState (deux setState dans la même frame = 1 build).
+      onChanged: (v) {
+        _inputDebounce?.cancel();
+        _inputDebounce = Timer(_inputDebounceDelay, () {
+          if (!mounted) return;
+          onChanged(v);
+          setState(() => _displayCount = 4);
+        });
+      },
       style: const TextStyle(fontFamily: 'Poppins', fontSize: 12),
       decoration: InputDecoration(
         hintText: label,
@@ -3063,7 +3107,7 @@ Widget _buildAvatarActionButton(BuildContext context, UserModel? user) {
   if (avatarData != null && avatarData.isNotEmpty) {
     try {
       final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-      final bytes = base64Decode(b64);
+      final bytes = PropertyImage.bytesFor(b64);
       inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => _buildAvatarInitials(user, size: 36));
     } catch (_) {
@@ -4495,7 +4539,7 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
         final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         avatarInner = Image.memory(bytes, width: 100, height: 100, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initialsWidget(user));
       } catch (_) {
@@ -4563,7 +4607,7 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
               try {
                 final b64 = avatarData.contains(',')
                     ? avatarData.split(',').last : avatarData;
-                final bytes = base64Decode(b64);
+                final bytes = PropertyImage.bytesFor(b64);
                 return Image.memory(bytes, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);

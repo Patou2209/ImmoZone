@@ -11,6 +11,7 @@ import '../../../models/property_model.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../services/storage_service.dart';
+import '../../../core/widgets/property_image.dart';
 
 class EditPropertyScreen extends StatefulWidget {
   final PropertyModel property;
@@ -378,7 +379,7 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
       final src = existingImages[0];
       if (src.startsWith('data:image')) {
         final b64 = src.split(',').last;
-        mainPhotoWidget = Image.memory(base64Decode(b64), fit: BoxFit.cover);
+        mainPhotoWidget = Image.memory(PropertyImage.bytesFor(b64), fit: BoxFit.cover);
       } else {
         mainPhotoWidget = Image.network(src,
         webHtmlElementStrategy: WebHtmlElementStrategy.fallback, fit: BoxFit.cover,
@@ -482,7 +483,7 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
                     final src = existingImages[i + 1];
                     Widget img;
                     if (src.startsWith('data:image')) {
-                      img = Image.memory(base64Decode(src.split(',').last),
+                      img = Image.memory(PropertyImage.bytesFor(src.split(',').last),
                           fit: BoxFit.cover);
                     } else {
                       img = Image.network(src,

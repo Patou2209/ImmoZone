@@ -22,6 +22,7 @@ import '../post_property/edit_property_screen.dart';
 import '../../../services/data_service.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../parrainage/user_parrainage_screen.dart';
+import '../../../core/widgets/property_image.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -419,7 +420,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         final base64Str = avatarData.contains(',')
             ? avatarData.split(',').last
             : avatarData;
-        final bytes = base64Decode(base64Str);
+        final bytes = PropertyImage.bytesFor(base64Str);
         return ClipOval(
           child: Image.memory(bytes,
               width: 84, height: 84, fit: BoxFit.cover,
@@ -460,7 +461,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   final base64Str = avatarData.contains(',')
                       ? avatarData.split(',').last
                       : avatarData;
-                  final bytes = base64Decode(base64Str);
+                  final bytes = PropertyImage.bytesFor(base64Str);
                   return Image.memory(bytes,
                       fit: BoxFit.contain,
                       width: MediaQuery.of(context).size.width,

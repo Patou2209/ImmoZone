@@ -982,6 +982,28 @@ class DataService {
     }
   }
 
+  /// ⚡ PERF (phase 1) : première page lue depuis le CACHE LOCAL Firestore
+  /// (persistance hors ligne, active par défaut sur Android/iOS) — aucun
+  /// appel réseau, réponse en quelques ms. Sert à afficher l'accueil
+  /// immédiatement avec les annonces de la session précédente ; la page
+  /// serveur fraîche les remplace dès son arrivée. Ne touche PAS au curseur
+  /// de pagination. Retourne [] si le cache est vide (premier lancement) ou
+  /// sur web.
+  Future<List<PropertyModel>> fetchCachedFirstPage() async {
+    if (kIsWeb) return [];
+    try {
+      final snap = await _propertiesCol
+          .orderBy('createdAt', descending: true)
+          .limit(propertiesPageSize)
+          .get(const GetOptions(source: Source.cache));
+      return filterPublicVisible(snap.docs
+          .map((d) => PropertyModel.fromMap(d.data() as Map<String, dynamic>))
+          .toList());
+    } catch (_) {
+      return [];
+    }
+  }
+
   /// Filtre de visibilité PUBLIQUE (même logique que getActiveProperties) :
   /// actives non expirées (boostées d'abord) + vendues/occupées < 72 h.
   List<PropertyModel> filterPublicVisible(List<PropertyModel> all) {

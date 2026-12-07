@@ -1,6 +1,5 @@
 import 'dart:io';
 import '../../../core/utils/error_helper.dart';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
@@ -8,6 +7,7 @@ import '../../../providers/property_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/property_model.dart';
 import 'admin_property_detail_screen.dart';
+import '../../../core/widgets/property_image.dart';
 
 class AdminPropertiesScreen extends StatefulWidget {
   const AdminPropertiesScreen({super.key});
@@ -750,7 +750,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
     if (src.startsWith('data:image') || (src.length > 200 && !src.startsWith('http'))) {
       try {
         final b64 = src.contains(',') ? src.split(',').last : src;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         return Image.memory(bytes, width: size, height: size, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => placeholder);
       } catch (_) { return placeholder; }
@@ -929,7 +929,7 @@ class _AdminPropertyTile extends StatelessWidget {
     if (src.startsWith('data:image') || (src.length > 200 && !src.startsWith('http'))) {
       try {
         final b64 = src.contains(',') ? src.split(',').last : src;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         return Image.memory(bytes, width: size, height: size, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => placeholder);
       } catch (_) { return placeholder; }

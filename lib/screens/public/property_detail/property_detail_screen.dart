@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'dart:io';
-import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/utils/share_helper.dart';
@@ -16,6 +15,7 @@ import '../../../services/data_service.dart';
 import '../../../core/utils/web_url_helper.dart';
 import '../annonceur/annonceur_profile_screen.dart';
 import '../../../models/report_model.dart';
+import '../../../core/widgets/property_image.dart';
 
 class PropertyDetailScreen extends StatefulWidget {
   final PropertyModel property;
@@ -194,7 +194,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       try {
         final b64 = avatarData.contains(',')
             ? avatarData.split(',').last : avatarData;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         inner = Image.memory(bytes, width: 52, height: 52,
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _ownerInitialWidget(p));
@@ -247,7 +247,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
               try {
                 final b64 = avatarData.contains(',')
                     ? avatarData.split(',').last : avatarData;
-                final bytes = base64Decode(b64);
+                final bytes = PropertyImage.bytesFor(b64);
                 return Image.memory(bytes, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);
@@ -1728,7 +1728,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       try {
         final ci = src.indexOf(',');
         if (ci == -1) return placeholder;
-        final bytes = base64Decode(src.substring(ci + 1));
+        final bytes = PropertyImage.bytesFor(src.substring(ci + 1));
         return Image.memory(bytes,
             fit: BoxFit.cover,
             width: double.infinity,
@@ -1775,7 +1775,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       try {
         final ci = src.indexOf(',');
         if (ci == -1) return placeholder;
-        final bytes = base64Decode(src.substring(ci + 1));
+        final bytes = PropertyImage.bytesFor(src.substring(ci + 1));
         return Image.memory(bytes,
             fit: BoxFit.contain,
             width: double.infinity,
@@ -1822,7 +1822,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       try {
         final commaIndex = src.indexOf(',');
         if (commaIndex == -1) return placeholder;
-        final bytes = base64Decode(src.substring(commaIndex + 1));
+        final bytes = PropertyImage.bytesFor(src.substring(commaIndex + 1));
         return Image.memory(bytes,
             fit: BoxFit.cover,
             width: double.infinity,
@@ -2202,7 +2202,7 @@ class _FullscreenGalleryState extends State<_FullscreenGallery> {
       try {
         final ci = src.indexOf(',');
         if (ci == -1) return placeholder;
-        final bytes = base64Decode(src.substring(ci + 1));
+        final bytes = PropertyImage.bytesFor(src.substring(ci + 1));
         return Image.memory(bytes,
             fit: BoxFit.contain,
             errorBuilder: (_, __, ___) => placeholder);

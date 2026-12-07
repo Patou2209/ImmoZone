@@ -45,6 +45,47 @@ class PropertyImage extends StatelessWidget {
   static final Map<int, Future<Uint8List?>> _inflight =
       <int, Future<Uint8List?>>{};
   static const int _maxCacheEntries = 80;
+  // Plafond MÉMOIRE du cache (en plus du nombre d'entrées) : les grandes
+  // photos legacy (~500 Ko) ne peuvent pas faire gonfler la RAM indéfiniment.
+  static const int _maxCacheBytes = 24 << 20; // 24 Mo
+  static int _cacheBytes = 0;
+
+  /// Range des bytes décodés dans le cache, avec éviction LRU simple
+  /// (nombre d'entrées ET taille totale bornés).
+  static void _store(int key, Uint8List bytes) {
+    final previous = _bytesCache.remove(key);
+    if (previous != null) _cacheBytes -= previous.length;
+    while (_bytesCache.isNotEmpty &&
+        (_bytesCache.length >= _maxCacheEntries ||
+            _cacheBytes + bytes.length > _maxCacheBytes)) {
+      final oldestKey = _bytesCache.keys.first;
+      _cacheBytes -= _bytesCache.remove(oldestKey)!.length;
+    }
+    _bytesCache[key] = bytes;
+    _cacheBytes += bytes.length;
+  }
+
+  /// ⚡ PERF (phase 1) : remplaçant MÉMOÏSÉ de `base64Decode` pour les
+  /// widgets qui décodaient une image base64 dans `build()` (avatars, pubs,
+  /// galeries…). Accepte une data URI (`data:image/...;base64,XXX`) ou du
+  /// base64 brut. Même contrat que `base64Decode` : lève une
+  /// [FormatException] si la donnée est invalide.
+  ///
+  /// Pourquoi : `Image.memory` compare ses bytes par IDENTITÉ. Re-décoder à
+  /// chaque build crée un nouveau buffer → cache d'images Flutter manqué →
+  /// l'image est re-décodée en bitmap à CHAQUE rebuild (et clignote). Ici,
+  /// la même chaîne renvoie toujours le MÊME buffer.
+  static Uint8List bytesFor(String data) {
+    final key = data.hashCode;
+    final cached = _bytesCache[key];
+    if (cached != null) return cached;
+    final commaIdx = data.indexOf(',');
+    final encoded =
+        (commaIdx == -1 ? data : data.substring(commaIdx + 1)).trim();
+    final bytes = base64Decode(encoded);
+    _store(key, bytes);
+    return bytes;
+  }
 
   Widget _placeholder() =>
       placeholder ??
@@ -120,12 +161,7 @@ class PropertyImage extends StatelessWidget {
             : compute(_decodeSync, src))
         .then((bytes) {
       _inflight.remove(key);
-      if (bytes != null) {
-        if (_bytesCache.length >= _maxCacheEntries) {
-          _bytesCache.remove(_bytesCache.keys.first); // éviction LRU simple
-        }
-        _bytesCache[key] = bytes;
-      }
+      if (bytes != null) _store(key, bytes);
       return bytes;
     });
     _inflight[key] = future;

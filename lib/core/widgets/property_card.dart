@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../models/property_model.dart';
 import '../../core/theme/app_theme.dart';
@@ -79,7 +78,7 @@ class PropertyCard extends StatelessWidget {
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
         final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         // cacheWidth : décoder l'avatar à sa taille d'affichage (x3 pour les
         // écrans haute densité) au lieu de la pleine résolution → RAM réduite.
         inner = Image.memory(bytes, width: size, height: size,

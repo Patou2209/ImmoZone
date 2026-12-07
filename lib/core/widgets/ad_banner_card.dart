@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/ad_model.dart';
 import '../../services/data_service.dart';
 import '../theme/app_theme.dart';
+import 'property_image.dart';
 
 /// Carte "Sponsorisé" affichée dans les listes d'annonces.
 ///
@@ -120,7 +120,7 @@ class _AdBannerCardState extends State<AdBannerCard> {
         (src.length > 200 && !src.startsWith('http'))) {
       try {
         final b64 = src.contains(',') ? src.split(',').last : src;
-        return Image.memory(base64Decode(b64),
+        return Image.memory(PropertyImage.bytesFor(b64),
             fit: BoxFit.cover,
             width: double.infinity,
             errorBuilder: (_, __, ___) => _imageFallback());

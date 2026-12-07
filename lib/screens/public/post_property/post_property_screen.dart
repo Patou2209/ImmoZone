@@ -17,6 +17,7 @@ import '../../../services/storage_service.dart';
 import '../../../core/widgets/immozone_nav_helper.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../../payment/payment_screen.dart';
+import '../../../core/widgets/property_image.dart';
 
 class PostPropertyScreen extends StatefulWidget {
   const PostPropertyScreen({super.key});
@@ -4538,7 +4539,7 @@ class _PostPropertyAvatarMenu extends StatelessWidget {
     if (data != null && data.isNotEmpty) {
       try {
         final b64 = data.contains(',') ? data.split(',').last : data;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initials());
       } catch (_) {

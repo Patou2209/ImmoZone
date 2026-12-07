@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
@@ -6,6 +5,7 @@ import '../constants/app_constants.dart';
 import '../../models/user_model.dart';
 import '../theme/app_theme.dart';
 import 'immozone_nav_helper.dart';
+import 'property_image.dart';
 
 /// Callback invoked when the user selects a menu item from the avatar popup.
 /// The host screen is responsible for navigating to the right screen.
@@ -179,7 +179,7 @@ class _AvatarPopupMenu extends StatelessWidget {
     if (data != null && data.isNotEmpty) {
       try {
         final b64 = data.contains(',') ? data.split(',').last : data;
-        final bytes = base64Decode(b64);
+        final bytes = PropertyImage.bytesFor(b64);
         inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initials());
       } catch (_) {
