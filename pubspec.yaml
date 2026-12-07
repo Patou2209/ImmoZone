@@ -1,7 +1,7 @@
 name: immo_zone
 description: "ImmoZone - Plateforme immobilière Vente, Achat & Location"
 publish_to: 'none'
-version: 1.6.7+119
+version: 1.6.8+120
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -79,3 +79,8 @@ flutter:
       fonts:
         - asset: assets/fonts/Archivo-Medium.ttf
           weight: 500
+
+# Override ciblé : Play Billing Library 8.x exigé par Google Play (daté 2026)
+# in_app_purchase 3.3.x exige un Flutter plus récent ; on override seulement la partie Android.
+dependency_overrides:
+  in_app_purchase_android: 0.5.5
