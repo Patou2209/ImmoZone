@@ -858,6 +858,9 @@ class DataService {
     'createdAt': p.createdAt.toIso8601String(),
     'updatedAt': p.updatedAt?.toIso8601String(),
     'expiresAt': p.expiresAt?.toIso8601String(),
+    // Publication directe : false tant qu'un admin n'a pas contrôlé l'annonce.
+    // (withdrawReason / withdrawnAt ne sont écrits QUE par withdrawProperty.)
+    'reviewed': p.reviewed,
     'views': p.views,
     'isFeatured': p.isFeatured,
     'boostEnd': p.boostEnd?.toIso8601String(),
@@ -1128,6 +1131,91 @@ class DataService {
         .map((snap) => snap.docs.length);
   }
 
+  /// Annonces publiées directement, en ligne mais pas encore contrôlées par
+  /// un admin (onglet « À vérifier »). Requête mono-champ → aucun index
+  /// composite requis ; le statut est filtré côté client.
+  Stream<int> toReviewCountStream() {
+    return _propertiesCol
+        .where('reviewed', isEqualTo: false)
+        .snapshots()
+        .map((snap) => snap.docs
+            .where((d) => (d.data() as Map<String, dynamic>)['status'] == 'Actif')
+            .length);
+  }
+
+  /// Badge « Réception » de l'admin : annonces à vérifier + renouvellements
+  /// en attente de validation, mis à jour en temps réel.
+  Stream<int> moderationCountStream() {
+    late StreamController<int> controller;
+    StreamSubscription<int>? subPending;
+    StreamSubscription<int>? subReview;
+    var pending = 0;
+    var review = 0;
+    controller = StreamController<int>(
+      onListen: () {
+        subPending = pendingPropertiesCountStream().listen((n) {
+          pending = n;
+          controller.add(pending + review);
+        }, onError: controller.addError);
+        subReview = toReviewCountStream().listen((n) {
+          review = n;
+          controller.add(pending + review);
+        }, onError: controller.addError);
+      },
+      onCancel: () async {
+        await subPending?.cancel();
+        await subReview?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  /// Contrôle admin d'une annonce publiée directement : RAS → elle reste en
+  /// ligne et sort de l'onglet « À vérifier ».
+  Future<void> markPropertyReviewed(String id) async {
+    await _propertiesCol.doc(id).update({
+      'reviewed': true,
+      'reviewedAt': DateTime.now().toIso8601String(),
+    });
+    invalidatePropertiesCache();
+  }
+
+  /// Retrait admin d'une annonce EN LIGNE contraire aux règles.
+  /// statut « Retiré » + motif, annonceur notifié. AUCUN remboursement
+  /// (décision produit) et l'annonce ne peut pas être renouvelée.
+  Future<void> withdrawProperty(String id, String reason) async {
+    final now = DateTime.now();
+    await _propertiesCol.doc(id).update({
+      'status': 'Retiré',
+      'reviewed': true,
+      'withdrawReason': reason,
+      'withdrawnAt': now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+    });
+    invalidatePropertiesCache();
+    try {
+      final snap = await _propertiesCol.doc(id).get();
+      if (snap.exists) {
+        final prop = PropertyModel.fromMap(snap.data() as Map<String, dynamic>);
+        if (prop.ownerId.isNotEmpty) {
+          await addNotification(AppNotification(
+            id: 'notif_withdrawn_${prop.id}_${now.millisecondsSinceEpoch}',
+            userId: prop.ownerId,
+            type: 'retrait',
+            title: 'Annonce retirée',
+            body: 'Votre annonce "${prop.title}" a été retirée par l\'équipe '
+                'ImmoZone car elle ne respecte pas nos règles de publication.\n'
+                'Motif : $reason\n'
+                'Ce retrait est définitif et non remboursable.',
+            propertyId: prop.id,
+            propertyTitle: prop.title,
+            createdAt: now,
+          ));
+        }
+      }
+    } catch (_) {}
+  }
+
   /// Récupère une annonce par son identifiant depuis Firestore.
   /// Effectue un accès direct au document (plus fiable que la liste
   /// pour les documents contenant de grandes images base64).
@@ -1291,6 +1379,9 @@ class DataService {
     }
 
     if (status == 'Actif') {
+      // Activation par un admin (renouvellement validé, réactivation) :
+      // l'annonce est de fait contrôlée.
+      update['reviewed'] = true;
       final days =
           (systemSettings['announcement_validity_days'] as num?)?.toInt() ?? 30;
       final existing = prop?.expiresAt;

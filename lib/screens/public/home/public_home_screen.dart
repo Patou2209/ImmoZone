@@ -3601,7 +3601,10 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         !closed.contains(p) && p.status == 'En attente').toList();
     final rejected = visibleProps.where((p) =>
         !closed.contains(p) &&
-        (p.status == 'Rejeté' || p.status == 'Rejete')).toList();
+        (p.status == 'Rejeté' || p.status == 'Rejete' ||
+            // Retirées par l'admin (publication directe) : comptées avec
+            // les rejetées — hors ligne, non renouvelables.
+            p.status == 'Retiré')).toList();
     final expired  = visibleProps.where((p) =>
         !closed.contains(p) && !pending.contains(p) && !rejected.contains(p) &&
         (p.status == 'Expire' || p.status == 'Expiré' || p.isExpired)).toList();
@@ -4102,7 +4105,11 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     // ⚠️ EXCLURE 'Rejeté' : un renouvellement REJETÉ par l'admin reste "Rejeté"
     // définitivement (même si la date est dépassée) — il ne redevient PAS "Expirée".
     final isRejected = p.status == 'Rejeté' || p.status == 'Rejete';
+    // Retirée par l'admin (contraire aux règles) : ni renouvelable, ni
+    // modifiable — seul le motif est affiché (+ suppression possible).
+    final isWithdrawn = p.isWithdrawn;
     final isExpired = !isClosed && p.status != 'En attente' && !isRejected &&
+        !isWithdrawn &&
         (p.status == 'Expire' || p.status == 'Expiré' || p.isExpired);
 
     Color statusColor;
@@ -4125,6 +4132,10 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       statusColor = AppTheme.warningColor;
       statusLabel = 'En attente';
       statusIcon  = Icons.hourglass_top_rounded;
+    } else if (isWithdrawn) {
+      statusColor = AppTheme.statusWithdrawn;
+      statusLabel = 'Retirée';
+      statusIcon  = Icons.block_rounded;
     } else if (isRejected) {
       statusColor = AppTheme.errorColor;
       statusLabel = 'Rejeté';
@@ -4213,12 +4224,35 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
               Text(p.formattedPrice,
                   style: const TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w800,
                       fontSize: 14, color: AppTheme.accentColor)),
+              if (isWithdrawn) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Retirée par l’équipe ImmoZone — motif : '
+                  '${(p.withdrawReason ?? '').isNotEmpty ? p.withdrawReason : 'non-respect des règles'}',
+                  style: const TextStyle(fontFamily: 'Poppins', fontSize: 11,
+                      color: AppTheme.statusWithdrawn, fontWeight: FontWeight.w600),
+                ),
+              ],
             ])),
           ]),
         ),
 
+        // Actions — annonce RETIRÉE par l'admin : suppression uniquement
+        if (isWithdrawn) ...[
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(children: [
+              const Expanded(child: Text('Non renouvelable',
+                  style: TextStyle(fontFamily: 'Poppins', fontSize: 11,
+                      color: AppTheme.textSecondary))),
+              _iconAction(Icons.delete_outline_rounded, AppTheme.errorColor,
+                  () => _deleteProperty(p)),
+            ]),
+          ),
+        ]
         // Actions — annonce EXPIRÉE ou REJETÉE : Modifier + Renouveler + Supprimer
-        if (isExpired || isRejected) ...[
+        else if (isExpired || isRejected) ...[
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

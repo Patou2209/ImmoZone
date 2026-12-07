@@ -673,6 +673,7 @@ class PropertyCard extends StatelessWidget {
       case 'Vendu':       return AppTheme.statusSold;
       case 'Loué':        return AppTheme.statusRented;
       case 'Rejeté':      return AppTheme.statusRejected;
+      case 'Retiré':      return AppTheme.statusWithdrawn;
       default:            return Colors.grey;
     }
   }

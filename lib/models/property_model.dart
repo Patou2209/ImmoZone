@@ -43,6 +43,13 @@ class PropertyModel {
   final DateTime createdAt;
   final DateTime? updatedAt;
   final DateTime? expiresAt;
+  /// Publication directe : false = annonce en ligne mais PAS ENCORE contrôlée
+  /// par un admin (onglet « À vérifier »). Absent en base (annonces
+  /// historiques, déjà validées) → true.
+  final bool reviewed;
+  /// Retrait admin (statut « Retiré ») : motif affiché à l'annonceur.
+  final String? withdrawReason;
+  final DateTime? withdrawnAt;
   final int views;
   final bool isFeatured;     // annonce en avant (boost)
   final DateTime? boostEnd;  // fin du boost
@@ -111,6 +118,9 @@ class PropertyModel {
     required this.createdAt,
     this.updatedAt,
     this.expiresAt,
+    this.reviewed = true,
+    this.withdrawReason,
+    this.withdrawnAt,
     this.views = 0,
     this.isFeatured = false,
     this.boostEnd,
@@ -137,6 +147,7 @@ class PropertyModel {
   bool get isBoostActive => isFeatured && boostEnd != null && boostEnd!.isAfter(DateTime.now());
   bool get isExpired => expiresAt != null && expiresAt!.isBefore(DateTime.now());
   bool get isMarkedClosed => isSold || isRented;
+  bool get isWithdrawn => status == 'Retiré';
   bool get isVip => isBoostActive && boostLevel == 3;
   bool get isPremium => isBoostActive && boostLevel == 2;
   bool get isStandard => isBoostActive && boostLevel == 1;
@@ -165,6 +176,7 @@ class PropertyModel {
     String? ownerAvatar, String? status,
     bool? isSold, bool? isRented,
     DateTime? createdAt, DateTime? updatedAt, DateTime? expiresAt,
+    bool? reviewed, String? withdrawReason, DateTime? withdrawnAt,
     int? views, bool? isFeatured, DateTime? boostEnd, String? boostType, int? boostLevel,
     double? latitude, double? longitude,
     double? pricePerNight, int? numberOfBeds, String? establishmentName, bool? hasAirConditioning,
@@ -198,6 +210,9 @@ class PropertyModel {
     isRented: isRented ?? this.isRented,
     createdAt: createdAt ?? this.createdAt, updatedAt: updatedAt ?? this.updatedAt,
     expiresAt: expiresAt ?? this.expiresAt,
+    reviewed: reviewed ?? this.reviewed,
+    withdrawReason: withdrawReason ?? this.withdrawReason,
+    withdrawnAt: withdrawnAt ?? this.withdrawnAt,
     views: views ?? this.views, isFeatured: isFeatured ?? this.isFeatured,
     boostEnd: boostEnd == clearDate ? null : (boostEnd ?? this.boostEnd),
     boostType: boostType == clearStr ? null : (boostType ?? this.boostType),
@@ -238,6 +253,9 @@ class PropertyModel {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt?.toIso8601String(),
     'expiresAt': expiresAt?.toIso8601String(),
+    'reviewed': reviewed,
+    'withdrawReason': withdrawReason,
+    'withdrawnAt': withdrawnAt?.toIso8601String(),
     'views': views, 'isFeatured': isFeatured,
     'boostEnd': boostEnd?.toIso8601String(), 'boostType': boostType,
     'boostLevel': boostLevel,
@@ -298,6 +316,9 @@ class PropertyModel {
     createdAt: DateTime.tryParse(m['createdAt'] ?? '') ?? DateTime.now(),
     updatedAt: m['updatedAt'] != null ? DateTime.tryParse(m['updatedAt']) : null,
     expiresAt: m['expiresAt'] != null ? DateTime.tryParse(m['expiresAt']) : null,
+    reviewed: m['reviewed'] ?? true,
+    withdrawReason: m['withdrawReason'] as String?,
+    withdrawnAt: m['withdrawnAt'] != null ? DateTime.tryParse(m['withdrawnAt']) : null,
     views: (m['views'] as num?)?.toInt() ?? 0, isFeatured: m['isFeatured'] ?? false,
     boostEnd: m['boostEnd'] != null ? DateTime.tryParse(m['boostEnd']) : null,
     boostType: m['boostType'],

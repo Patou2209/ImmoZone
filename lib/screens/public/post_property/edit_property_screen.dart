@@ -327,6 +327,9 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
         createdAt:       p.createdAt,
         updatedAt:       DateTime.now(),
         expiresAt:       p.expiresAt,
+        // Contenu modifié d'une annonce EN LIGNE → re-contrôle admin
+        // (retour dans l'onglet « À vérifier »).
+        reviewed:        p.status == 'Actif' ? false : p.reviewed,
         views:           p.views,
         isFeatured:      p.isFeatured,
         boostEnd:        p.boostEnd,

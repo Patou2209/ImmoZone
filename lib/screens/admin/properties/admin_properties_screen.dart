@@ -26,7 +26,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 6, vsync: this);
+    _tabCtrl = TabController(length: 7, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
   }
 
@@ -55,7 +55,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
   /// Une annonce est « expirée » : statut Expire/Expiré (Cloud Function) OU
   /// date d'expiration dépassée — hors En attente / Rejeté / Supprimé / fermées.
   bool _isExpiredProp(PropertyModel p) =>
-      p.status != 'Supprimé' && p.status != 'En attente' &&
+      p.status != 'Supprimé' && p.status != 'En attente' && p.status != 'Retiré' &&
       p.status != 'Rejeté' && p.status != 'Rejete' && !p.isMarkedClosed &&
       (p.status == 'Expire' || p.status == 'Expiré' || p.isExpired);
 
@@ -74,6 +74,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
         // Vendu / En location / Suspendu / Publié…)
         if (p.status == 'En attente' || p.status == 'Rejeté' ||
             p.status == 'Rejete' || p.status == 'Supprimé' ||
+            p.status == 'Retiré' ||
             _isExpiredProp(p)) {
           return false;
         }
@@ -154,6 +155,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
                   Tab(text: 'Actifs (${_filtered('Actif').length})'),
                   Tab(text: 'Expirés (${_filtered('Expiré').length})'),
                   Tab(text: 'Rejetés (${_filtered('Rejeté').length})'),
+                  Tab(text: 'Retirés (${_filtered('Retiré').length})'),
                   Tab(text: 'Supprimés (${_filteredDeleted().length})'),
                 ],
               ),
@@ -171,6 +173,7 @@ class _AdminPropertiesScreenState extends State<AdminPropertiesScreen>
                 _buildList('Actif'),
                 _buildList('Expiré'),
                 _buildList('Rejeté'),
+                _buildList('Retiré'),
                 _buildDeletedList(),
               ],
             ),
@@ -785,6 +788,7 @@ class _AdminPropertyTile extends StatelessWidget {
       case 'En attente': return AppTheme.statusPending;
       case 'Vendu': return AppTheme.statusSold;
       case 'Rejeté': return AppTheme.statusRejected;
+      case 'Retiré': return AppTheme.statusWithdrawn;
       default: return Colors.grey;
     }
   }

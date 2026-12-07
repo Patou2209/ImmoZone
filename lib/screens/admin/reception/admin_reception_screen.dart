@@ -17,15 +17,19 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
     with SingleTickerProviderStateMixin {
   final _ds = DataService();
   late TabController _tabCtrl;
+  // Publication directe : annonces EN LIGNE pas encore contrôlées
+  List<PropertyModel> _toReview = [];
+  // Renouvellements (seul flux encore soumis à validation préalable)
   List<PropertyModel> _pending = [];
   List<PropertyModel> _validated = [];
   List<PropertyModel> _rejected = [];
+  List<PropertyModel> _withdrawn = [];
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 5, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
@@ -43,14 +47,41 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
     final all = await _ds.getProperties();
     if (!mounted) return;
     setState(() {
+      _toReview  = all.where((p) => p.status == 'Actif' && !p.reviewed).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       _pending   = all.where((p) => p.status == 'En attente').toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      _validated = all.where((p) => p.status == 'Actif').toList()
+      _validated = all.where((p) => p.status == 'Actif' && p.reviewed).toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       _rejected  = all.where((p) => p.status == 'Rejeté').toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _withdrawn = all.where((p) => p.status == 'Retiré').toList()
+        ..sort((a, b) => (b.withdrawnAt ?? b.createdAt)
+            .compareTo(a.withdrawnAt ?? a.createdAt));
       _isLoading = false;
     });
+  }
+
+  /// Contrôle OK : l'annonce reste en ligne et sort de « À vérifier ».
+  Future<void> _markReviewed(PropertyModel p) async {
+    try {
+      await _ds.markPropertyReviewed(p.id);
+      _snackOk('✅ Annonce contrôlée — elle reste en ligne');
+    } catch (e) {
+      _snackErr('⛔ ${ErrorHelper.friendly(e)}');
+    }
+    _load();
+  }
+
+  /// Retrait d'une annonce en ligne contraire aux règles (non remboursé).
+  Future<void> _withdraw(PropertyModel p, String reason) async {
+    try {
+      await _ds.withdrawProperty(p.id, reason);
+      _snackErr('🚫 Annonce retirée — annonceur notifié (non remboursé)');
+    } catch (e) {
+      _snackErr('⛔ ${ErrorHelper.friendly(e)}');
+    }
+    _load();
   }
 
   Future<void> _approve(PropertyModel p) async {
@@ -115,11 +146,11 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
         title: Row(children: [
           const Text('Centre de Réception', style: TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700)),
           const SizedBox(width: 10),
-          if (_pending.isNotEmpty)
+          if (_pending.isNotEmpty || _toReview.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(color: AppTheme.errorColor, borderRadius: BorderRadius.circular(12)),
-              child: Text('${_pending.length}', style: const TextStyle(
+              child: Text('${_pending.length + _toReview.length}', style: const TextStyle(
                 fontFamily: 'Poppins', fontWeight: FontWeight.w800, fontSize: 12, color: Colors.white)),
             ),
         ]),
@@ -137,12 +168,20 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
           labelColor: const Color(0xFFFFA726),
           unselectedLabelColor: AppTheme.primaryColor,
           labelStyle: const TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w600, fontSize: 11),
+          isScrollable: true,
           tabs: [
+            Tab(
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.fact_check_rounded, size: 16),
+                const SizedBox(width: 4),
+                Text('À vérifier${_toReview.isNotEmpty ? " (${_toReview.length})" : ""}'),
+              ]),
+            ),
             Tab(
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.hourglass_top_rounded, size: 16),
                 const SizedBox(width: 4),
-                Text('En attente${_pending.isNotEmpty ? " (${_pending.length})" : ""}'),
+                Text('Renouvellements${_pending.isNotEmpty ? " (${_pending.length})" : ""}'),
               ]),
             ),
             Tab(
@@ -159,6 +198,13 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
                 Text('Rejetées${_rejected.isNotEmpty ? " (${_rejected.length})" : ""}'),
               ]),
             ),
+            Tab(
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.block_rounded, size: 16),
+                const SizedBox(width: 4),
+                Text('Retirées${_withdrawn.isNotEmpty ? " (${_withdrawn.length})" : ""}'),
+              ]),
+            ),
           ],
         ),
       ),
@@ -167,22 +213,27 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
           : TabBarView(
               controller: _tabCtrl,
               children: [
+                _buildList(_toReview,  canDecide: false, reviewMode: true),
                 _buildList(_pending,   canDecide: true),
                 _buildList(_validated, canDecide: false),
                 _buildList(_rejected,  canDecide: false, showReapprove: true),
+                _buildList(_withdrawn, canDecide: false),
               ],
             ),
     );
   }
 
   Widget _buildList(List<PropertyModel> items,
-      {required bool canDecide, bool showReapprove = false}) {
+      {required bool canDecide, bool showReapprove = false,
+       bool reviewMode = false}) {
     if (items.isEmpty) {
       return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(canDecide ? Icons.inbox_rounded : Icons.done_all_rounded,
+        Icon(canDecide || reviewMode ? Icons.inbox_rounded : Icons.done_all_rounded,
             size: 64, color: Colors.grey[300]),
         const SizedBox(height: 12),
-        Text(canDecide ? 'Aucune annonce en attente' : 'Aucune annonce ici',
+        Text(reviewMode
+                ? 'Aucune annonce à vérifier'
+                : canDecide ? 'Aucun renouvellement en attente' : 'Aucune annonce ici',
             style: const TextStyle(fontFamily: 'Poppins', color: AppTheme.textSecondary, fontSize: 15)),
       ]));
     }
@@ -194,10 +245,18 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
         itemCount: items.length,
         itemBuilder: (_, i) => _ReceptionCard(
           property: items[i],
-          canDecide: canDecide,
+          // « À vérifier » réutilise les 2 boutons de décision :
+          // OK (reste en ligne) / Retirer (motif, non remboursé).
+          canDecide: canDecide || reviewMode,
           showReapprove: showReapprove,
-          onApprove: () => _approve(items[i]),
-          onReject: () => _showRejectDialog(items[i]),
+          approveLabel: reviewMode ? 'Conforme' : 'Approuver',
+          rejectLabel: reviewMode ? 'Retirer' : 'Rejeter',
+          onApprove: reviewMode
+              ? () => _markReviewed(items[i])
+              : () => _approve(items[i]),
+          onReject: reviewMode
+              ? () => _showWithdrawDialog(items[i])
+              : () => _showRejectDialog(items[i]),
           onReapprove: showReapprove ? () => _approve(items[i]) : null,
           onView: () => _showFullDetail(items[i]),
         ),
@@ -216,7 +275,30 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
     'Annonce générée par IA',
   ];
 
-  void _showRejectDialog(PropertyModel p) {
+  void _showRejectDialog(PropertyModel p) => _showReasonDialog(
+        p,
+        title: 'Motif de rejet',
+        confirmLabel: 'Rejeter',
+        onConfirm: (reason) => _reject(p, reason),
+      );
+
+  /// Retrait d'une annonce EN LIGNE (publication directe) : motif obligatoire,
+  /// non remboursé, non renouvelable.
+  void _showWithdrawDialog(PropertyModel p) => _showReasonDialog(
+        p,
+        title: 'Motif du retrait',
+        confirmLabel: 'Retirer',
+        warning: 'L\'annonce sera retirée du site. Ce retrait est définitif '
+            'et NON remboursé ; l\'annonceur sera notifié du motif.',
+        onConfirm: (reason) => _withdraw(p, reason),
+      );
+
+  void _showReasonDialog(PropertyModel p, {
+    required String title,
+    required String confirmLabel,
+    required void Function(String reason) onConfirm,
+    String? warning,
+  }) {
     String? _selectedReason;
     showDialog(
       context: context,
@@ -224,11 +306,16 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
         builder: (ctx, setDlgState) => AlertDialog(
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Motif de rejet', style: TextStyle(
+          title: Text(title, style: const TextStyle(
               fontFamily: 'Poppins', fontWeight: FontWeight.w700, fontSize: 16, color: AppTheme.textPrimary)),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Annonce : "${p.title}"',
                 style: const TextStyle(fontFamily: 'Poppins', fontSize: 12, color: AppTheme.textSecondary)),
+            if (warning != null) ...[
+              const SizedBox(height: 10),
+              Text(warning, style: const TextStyle(fontFamily: 'Poppins',
+                  fontSize: 11, color: AppTheme.errorColor, height: 1.4)),
+            ],
             const SizedBox(height: 14),
             const Text('Sélectionner une raison :',
                 style: TextStyle(fontFamily: 'Poppins', fontSize: 12,
@@ -276,14 +363,14 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
             ElevatedButton(
               onPressed: _selectedReason == null ? null : () {
                 Navigator.pop(ctx);
-                _reject(p, _selectedReason!);
+                onConfirm(_selectedReason!);
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.errorColor,
                 disabledBackgroundColor: Colors.grey.shade300,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-              child: const Text('Rejeter',
-                  style: TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: Colors.white)),
+              child: Text(confirmLabel,
+                  style: const TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: Colors.white)),
             ),
           ],
         ),
@@ -292,12 +379,20 @@ class _AdminReceptionScreenState extends State<AdminReceptionScreen>
   }
 
   void _showFullDetail(PropertyModel p) {
+    final toReview = p.status == 'Actif' && !p.reviewed;
+    final pending = p.status == 'En attente';
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => _ReceptionDetailScreen(
         initialProperty: p,
         dataService: _ds,
-        onApprove: p.status == 'En attente' ? () { Navigator.pop(context); _approve(p); } : null,
-        onReject:  p.status == 'En attente' ? () { Navigator.pop(context); _showRejectDialog(p); } : null,
+        approveLabel: toReview ? 'Conforme — laisser en ligne' : 'Approuver & Publier',
+        rejectLabel: toReview ? 'Retirer' : 'Rejeter',
+        onApprove: toReview
+            ? () { Navigator.pop(context); _markReviewed(p); }
+            : pending ? () { Navigator.pop(context); _approve(p); } : null,
+        onReject: toReview
+            ? () { Navigator.pop(context); _showWithdrawDialog(p); }
+            : pending ? () { Navigator.pop(context); _showRejectDialog(p); } : null,
       ),
     ));
   }
@@ -314,6 +409,8 @@ class _ReceptionCard extends StatelessWidget {
   final VoidCallback onReject;
   final VoidCallback? onReapprove;
   final VoidCallback onView;
+  final String approveLabel;
+  final String rejectLabel;
 
   const _ReceptionCard({
     required this.property,
@@ -323,6 +420,8 @@ class _ReceptionCard extends StatelessWidget {
     required this.onReject,
     this.onReapprove,
     required this.onView,
+    this.approveLabel = 'Approuver',
+    this.rejectLabel = 'Rejeter',
   });
 
   String _timeAgo(DateTime dt) {
@@ -334,11 +433,21 @@ class _ReceptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final toReview = property.status == 'Actif' && !property.reviewed;
     final statusColor = property.status == 'En attente'
         ? AppTheme.warningColor
-        : property.status == 'Actif'
-            ? AppTheme.successColor
-            : AppTheme.errorColor;
+        : toReview
+            ? AppTheme.primaryLight
+            : property.status == 'Actif'
+                ? AppTheme.successColor
+                : property.isWithdrawn
+                    ? AppTheme.statusWithdrawn
+                    : AppTheme.errorColor;
+    final statusLabel = toReview
+        ? 'En ligne — à vérifier'
+        : property.status == 'En attente'
+            ? 'Renouvellement en attente'
+            : property.status;
 
     return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
       onTap: onView,
@@ -364,7 +473,7 @@ class _ReceptionCard extends StatelessWidget {
                 decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Text(property.status, style: TextStyle(
+              Text(statusLabel, style: TextStyle(
                 fontFamily: 'Poppins', fontWeight: FontWeight.w700,
                 fontSize: 12, color: statusColor,
               )),
@@ -419,6 +528,10 @@ class _ReceptionCard extends StatelessWidget {
               _infoRow(Icons.email_outlined, 'Email', property.ownerEmail),
               const SizedBox(height: 4),
               _infoRow(Icons.photo_library_outlined, 'Photos', '${property.images.length} photo(s) jointe(s)'),
+              if (property.isWithdrawn && (property.withdrawReason ?? '').isNotEmpty) ...[
+                const SizedBox(height: 4),
+                _infoRow(Icons.block_rounded, 'Motif du retrait', property.withdrawReason!),
+              ],
 
               // ── Boutons décision ───────────────────────────────────────────
               if (canDecide) ...[
@@ -428,7 +541,7 @@ class _ReceptionCard extends StatelessWidget {
                     child: OutlinedButton.icon(
                       onPressed: onReject,
                       icon: const Icon(Icons.cancel_outlined, size: 16, color: AppTheme.errorColor),
-                      label: const Text('Rejeter', style: TextStyle(
+                      label: Text(rejectLabel, style: const TextStyle(
                           fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: AppTheme.errorColor, fontSize: 13)),
                       style: OutlinedButton.styleFrom(
                         side: const BorderSide(color: AppTheme.errorColor, width: 1.5),
@@ -442,7 +555,7 @@ class _ReceptionCard extends StatelessWidget {
                     child: ElevatedButton.icon(
                       onPressed: onApprove,
                       icon: const Icon(Icons.check_circle_outline, size: 16, color: Colors.white),
-                      label: const Text('Approuver', style: TextStyle(
+                      label: Text(approveLabel, style: const TextStyle(
                           fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: Colors.white, fontSize: 13)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.successColor,
@@ -503,12 +616,16 @@ class _ReceptionDetailScreen extends StatefulWidget {
   final DataService dataService;
   final VoidCallback? onApprove;
   final VoidCallback? onReject;
+  final String approveLabel;
+  final String rejectLabel;
 
   const _ReceptionDetailScreen({
     required this.initialProperty,
     required this.dataService,
     this.onApprove,
     this.onReject,
+    this.approveLabel = 'Approuver & Publier',
+    this.rejectLabel = 'Rejeter',
   });
 
   @override
@@ -704,7 +821,7 @@ class _ReceptionDetailScreenState extends State<_ReceptionDetailScreen> {
                 child: OutlinedButton.icon(
                   onPressed: widget.onReject,
                   icon: const Icon(Icons.cancel_outlined, size: 18, color: AppTheme.errorColor),
-                  label: const Text('Rejeter', style: TextStyle(
+                  label: Text(widget.rejectLabel, style: const TextStyle(
                       fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: AppTheme.errorColor)),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: AppTheme.errorColor, width: 2),
@@ -719,7 +836,7 @@ class _ReceptionDetailScreenState extends State<_ReceptionDetailScreen> {
                 child: ElevatedButton.icon(
                   onPressed: widget.onApprove,
                   icon: const Icon(Icons.check_circle_outline, size: 18, color: Colors.white),
-                  label: const Text('Approuver & Publier', style: TextStyle(
+                  label: Text(widget.approveLabel, style: const TextStyle(
                       fontFamily: 'Poppins', fontWeight: FontWeight.w700, color: Colors.white)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.successColor,

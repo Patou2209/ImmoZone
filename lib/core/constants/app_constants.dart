@@ -215,6 +215,9 @@ class AppConstants {
   static const String statusRejected  = 'Rejete';
   static const String statusExpired   = 'Expire';
   static const String statusSuspended = 'Suspendu';
+  /// Annonce publiée puis RETIRÉE par l'admin (non-respect des règles).
+  /// Motif obligatoire, non remboursée, non renouvelable.
+  static const String statusWithdrawn = 'Retiré';
 
   // ── Provinces RDC ───────────────────────────────────────────────────────
   static const List<String> provinces = [

@@ -39,6 +39,7 @@ class _AdminPropertyDetailScreenState extends State<AdminPropertyDetailScreen> {
       case 'En attente':  return AppTheme.statusPending;
       case 'Vendu':       return AppTheme.statusSold;
       case 'Rejeté':      return AppTheme.statusRejected;
+      case 'Retiré':      return AppTheme.statusWithdrawn;
       default:            return Colors.grey;
     }
   }

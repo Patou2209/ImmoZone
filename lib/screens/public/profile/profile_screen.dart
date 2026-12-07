@@ -572,12 +572,13 @@ class _ProfileScreenState extends State<ProfileScreen>
     // Séparer annonces actives/en attente et expirées
     // ⚠️ Une annonce 'En attente' (renouvellement en cours de validation)
     // garde son ancienne date dépassée → elle reste côté actif, pas expirée.
-    final expiredProps = _myProperties
-        .where((p) => p.isExpired && p.status != 'En attente')
-        .toList();
-    final activeProps = _myProperties
-        .where((p) => !(p.isExpired && p.status != 'En attente'))
-        .toList();
+    // ⚠️ Une annonce 'Retiré' (retrait admin) n'est JAMAIS renouvelable :
+    // elle reste dans la liste principale avec son motif.
+    bool isRenewable(PropertyModel p) =>
+        p.isExpired && p.status != 'En attente' && !p.isWithdrawn;
+    final expiredProps = _myProperties.where(isRenewable).toList();
+    final activeProps =
+        _myProperties.where((p) => !isRenewable(p)).toList();
 
     return ListView(
       padding: const EdgeInsets.only(top: 14),
@@ -627,7 +628,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   /// Construit la carte d'une annonce avec ses actions selon son état.
   Widget _buildPropertyItem(PropertyModel p, {required bool expired}) {
     final hoursElapsed = DateTime.now().difference(p.createdAt).inHours;
-    final canEdit = !expired && hoursElapsed < 24;
+    final canEdit = !expired && !p.isWithdrawn && hoursElapsed < 24;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -704,8 +705,20 @@ class _ProfileScreenState extends State<ProfileScreen>
                     ),
                   ])
                 // ── ANNONCE ACTIVE : Modifier (24h) + Supprimer ─────────
+                // (annonce RETIRÉE : motif affiché, pas de modification)
                 : Row(children: [
-                    const Spacer(),
+                    if (p.isWithdrawn)
+                      Expanded(
+                        child: Text(
+                          'Retirée par l’équipe ImmoZone — motif : '
+                          '${(p.withdrawReason ?? '').isNotEmpty ? p.withdrawReason : 'non-respect des règles'}',
+                          style: const TextStyle(fontFamily: 'Poppins',
+                              fontSize: 10, color: AppTheme.statusWithdrawn,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      )
+                    else
+                      const Spacer(),
                     if (canEdit) ...[
                       IconButton(
                         onPressed: () async {

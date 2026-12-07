@@ -54,7 +54,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   /// dès qu'une annonce est soumise/approuvée/rejetée, sans action admin.
   void _startPendingStream() {
     if (_isAdminFinancier || _isAdminServiceClient || _isAdminMarketing) return; // pas besoin
-    _pendingSub = _ds.pendingPropertiesCountStream().listen((count) {
+    // Publication directe : badge = annonces en ligne « À vérifier »
+    // + renouvellements en attente de validation.
+    _pendingSub = _ds.moderationCountStream().listen((count) {
       if (mounted && count != _pendingCount) {
         setState(() => _pendingCount = count);
       }

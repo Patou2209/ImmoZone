@@ -1,6 +1,6 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onDocumentWritten, onDocumentCreated } = require('firebase-functions/v2/firestore');
 const admin = require('firebase-admin');
 const https = require('https');
 
@@ -2405,6 +2405,50 @@ exports.syncPublicStats = onDocumentWritten(
 // users/{uid} → le mot de passe et les données privées (téléphone, email,
 // crédits, fcmToken…) ne transitent plus jamais vers les autres utilisateurs.
 // ═══════════════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
+// autoPublishLegacy — PUBLICATION DIRECTE pour les ANCIENNES versions de l'app
+// Les nouvelles versions créent l'annonce directement en 'Actif' + reviewed:false.
+// Les anciennes versions (pas encore mises à jour) la créent en 'En attente' :
+// à la CRÉATION uniquement, on la passe en ligne exactement comme la nouvelle
+// version (Actif, reviewed:false → onglet admin « À vérifier », expiresAt).
+// ⚠️ onDocumentCreated : les RENOUVELLEMENTS (mise à jour Expiré → En attente)
+// et les restaurations admin ne déclenchent RIEN → ils restent soumis à la
+// validation de l'admin, comme demandé.
+// La publication n'est possible côté app qu'après prélèvement des crédits /
+// quota (étape 4 accessible seulement avec un droit de publication).
+// ═══════════════════════════════════════════════════════════════════════════════
+exports.autoPublishLegacy = onDocumentCreated(
+  { document: 'properties/{propertyId}', region: 'us-central1' },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const data = snap.data() || {};
+    if (data.status !== 'En attente') return; // nouvelle version : déjà 'Actif'
+
+    let days = 30;
+    try {
+      const settings = await db.collection('config').doc('system_settings').get();
+      const v = settings.exists ? settings.get('announcement_validity_days') : null;
+      if (typeof v === 'number' && v > 0) days = v;
+    } catch (e) {
+      console.warn('[autoPublishLegacy] settings indisponibles, 30 j par défaut:', e.message);
+    }
+    const now = new Date();
+    try {
+      await snap.ref.update({
+        status: 'Actif',
+        reviewed: false,
+        expiresAt: new Date(now.getTime() + days * 24 * 3600 * 1000).toISOString(),
+        updatedAt: now.toISOString(),
+        autoPublished: true,
+      });
+      console.log(`[autoPublishLegacy] ${event.params.propertyId} publiée (${days} j)`);
+    } catch (e) {
+      console.error('[autoPublishLegacy] échec:', e);
+    }
+  }
+);
+
 const PROFILE_MIRROR_KEYS = ['name', 'avatar', 'createdAt', 'category', 'description'];
 exports.syncPublicProfile = onDocumentWritten(
   { document: 'users/{userId}', region: 'us-central1' },

@@ -901,8 +901,17 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
         ownerEmail: ownerEmail,
         ownerWhatsApp: ownerWhatsApp,
         ownerCategory: user.category ?? '',
-        status: AppConstants.statusPending,
+        // ── PUBLICATION DIRECTE ──────────────────────────────────────────
+        // L'annonce passe EN LIGNE immédiatement (plus d'attente de
+        // validation admin). Elle apparaît dans l'onglet admin « À vérifier »
+        // (reviewed:false) ; l'admin peut ensuite la RETIRER si elle est
+        // contraire aux règles (non remboursé). Seuls les RENOUVELLEMENTS
+        // restent soumis à validation (renewProperty → 'En attente').
+        // Durée = celle choisie et payée par l'annonceur (7 / 15 / 30 j).
+        status: AppConstants.statusActive,
+        reviewed: false,
         createdAt: DateTime.now(),
+        expiresAt: DateTime.now().add(Duration(days: _selectedDuration)),
       );
 
       await context.read<PropertyProvider>().addProperty(property);
@@ -4040,7 +4049,7 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
             Icon(Icons.info_outline, color: AppTheme.warningColor, size: 18),
             SizedBox(width: 10),
             Expanded(child: Text(
-              'Votre annonce sera examinée par l\'équipe ImmoZone. Après validation de votre paiement, elle sera publiée en environ 10 minutes.',
+              'Votre annonce sera publiée immédiatement. L\'équipe ImmoZone la contrôle ensuite et peut la retirer si elle ne respecte pas nos règles de publication (sans remboursement).',
               style: TextStyle(fontSize: 12, fontFamily: 'Poppins',
                   color: AppTheme.warningColor, height: 1.5),
             )),
@@ -4100,7 +4109,7 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
             child: const Icon(Icons.check_circle_rounded, color: AppTheme.accentColor, size: 72),
           ),
           const SizedBox(height: 28),
-          const Text('Annonce soumise avec succès !',
+          const Text('Votre annonce est en ligne !',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800,
                 fontFamily: 'Poppins', color: AppTheme.textPrimary),
             textAlign: TextAlign.center,
@@ -4117,21 +4126,21 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
               _ConfirmStep(
                 icon: Icons.send_rounded, color: AppTheme.accentColor,
                 title: 'Annonce reçue', isDone: true,
-                desc: 'Votre annonce a été transmise à l\'équipe ImmoZone.',
+                desc: 'Votre annonce a été enregistrée.',
               ),
               SizedBox(height: 12),
-              // Étape « Vérification du paiement » retirée : la vérification
-              // des crédits est automatique dans le système.
-              _ConfirmStep(
-                icon: Icons.fact_check_rounded, color: AppTheme.primaryLight,
-                title: 'Modération de l\'annonce', isDone: false,
-                desc: 'Notre équipe examine les photos et informations.',
-              ),
-              SizedBox(height: 12),
+              // Publication directe : l'annonce est en ligne tout de suite,
+              // la modération a lieu APRÈS publication.
               _ConfirmStep(
                 icon: Icons.verified_rounded, color: AppTheme.successColor,
-                title: 'Publication', isDone: false,
-                desc: 'Votre annonce sera visible sur ImmoZone.',
+                title: 'Publication', isDone: true,
+                desc: 'Votre annonce est visible sur ImmoZone dès maintenant.',
+              ),
+              SizedBox(height: 12),
+              _ConfirmStep(
+                icon: Icons.fact_check_rounded, color: AppTheme.primaryLight,
+                title: 'Contrôle de l\'équipe', isDone: false,
+                desc: 'Notre équipe vérifie les photos et informations. Une annonce contraire aux règles peut être retirée.',
               ),
             ]),
           ),
@@ -4147,7 +4156,7 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
               Icon(Icons.notifications_active_outlined, color: AppTheme.accentColor, size: 20),
               SizedBox(width: 10),
               Expanded(child: Text(
-                'Vous recevrez une notification une fois l\'annonce approuvée.',
+                'Vous retrouvez votre annonce dans « Mes annonces ». Vous serez notifié(e) si l\'équipe doit la retirer.',
                 style: TextStyle(fontSize: 12, fontFamily: 'Poppins',
                     color: AppTheme.textSecondary, height: 1.5),
               )),

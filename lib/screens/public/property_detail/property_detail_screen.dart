@@ -167,6 +167,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
       case 'En attente': return AppTheme.statusPending;
       case 'Vendu': return AppTheme.statusSold;
       case 'Loue': return AppTheme.statusRented;
+      case 'Retiré': return AppTheme.statusWithdrawn;
       default: return Colors.grey;
     }
   }

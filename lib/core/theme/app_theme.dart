@@ -42,6 +42,7 @@ class AppTheme {
   static const Color statusSold     = Color(0xFF0A3A8F);
   static const Color statusRented   = Color(0xFF2E9E5B);
   static const Color statusRejected = Color(0xFFC62828);
+  static const Color statusWithdrawn = Color(0xFF6D4C41);
 
   // ═══════════════════════════════════════════════════════════════════════
   // Gradients
