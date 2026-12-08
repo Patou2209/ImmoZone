@@ -1,7 +1,7 @@
 name: immo_zone
 description: "ImmoZone - Plateforme immobilière Vente, Achat & Location"
 publish_to: 'none'
-version: 1.6.6+118
+version: 1.6.9+121
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -79,3 +79,11 @@ flutter:
       fonts:
         - asset: assets/fonts/Archivo-Medium.ttf
           weight: 500
+
+# Override ciblé : Google Play exige Play Billing Library >= 8.0.0.
+# in_app_purchase 3.3.x (qui tire in_app_purchase_android 0.5.x) exige un Flutter
+# plus récent que 3.35.1 → on vendorise in_app_purchase_android 0.5.5 (Billing 9.1.0)
+# dans third_party/ avec un patch gradle minime (syntaxe jvmTarget compatible KGP 2.1.0).
+dependency_overrides:
+  in_app_purchase_android:
+    path: third_party/in_app_purchase_android
