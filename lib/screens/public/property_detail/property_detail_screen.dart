@@ -193,10 +193,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
     Widget inner;
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        final b64 = avatarData.contains(',')
-            ? avatarData.split(',').last : avatarData;
-        final bytes = PropertyImage.bytesFor(b64);
-        inner = Image.memory(bytes, width: 52, height: 52,
+        inner = PropertyImage.avatarImage(avatarData, width: 52, height: 52,
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _ownerInitialWidget(p));
       } catch (_) {
@@ -246,10 +243,7 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
           InteractiveViewer(
             child: Center(child: Builder(builder: (ctx) {
               try {
-                final b64 = avatarData.contains(',')
-                    ? avatarData.split(',').last : avatarData;
-                final bytes = PropertyImage.bytesFor(b64);
-                return Image.memory(bytes, fit: BoxFit.contain,
+                return PropertyImage.avatarImage(avatarData, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);
               } catch (_) {

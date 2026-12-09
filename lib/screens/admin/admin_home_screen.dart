@@ -84,14 +84,24 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     return const AdminMarketingHomeScreen();
   }
 
-  final List<Widget> _screens = const [
-    AdminDashboardScreen(),
-    AdminReceptionScreen(),
-    AdminPropertiesScreen(),
-    AdminUsersScreen(),
-    AdminAdsScreen(),
-    AdminSettingsScreen(),
-  ];
+  // ⚡ PERF : onglets construits À LA DEMANDE. Avant, l'IndexedStack
+  // construisait les 6 écrans dès l'ouverture → Réception + Annonces
+  // téléchargeaient toute la collection properties (photos base64),
+  // Utilisateurs toute la collection users… en même temps que le
+  // dashboard. Un onglet n'est construit qu'à sa première visite, puis
+  // conservé (l'état reste vivant comme avant).
+  final Set<int> _visited = {0};
+
+  static Widget _screenAt(int i) {
+    switch (i) {
+      case 0: return const AdminDashboardScreen();
+      case 1: return const AdminReceptionScreen();
+      case 2: return const AdminPropertiesScreen();
+      case 3: return const AdminUsersScreen();
+      case 4: return const AdminAdsScreen();
+      default: return const AdminSettingsScreen();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +114,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: _screens,
+        children: [
+          for (int i = 0; i < 6; i++)
+            _visited.contains(i) ? _screenAt(i) : const SizedBox.shrink(),
+        ],
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
@@ -118,7 +131,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             );
             return;
           }
-          setState(() => _currentIndex = i);
+          setState(() {
+            _currentIndex = i;
+            _visited.add(i);
+          });
         },
         type: BottomNavigationBarType.fixed,
         selectedItemColor: const Color(0xFFFFA726),

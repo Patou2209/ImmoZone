@@ -3,9 +3,8 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
-import 'dart:convert';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show kIsWeb, compute, kDebugMode;
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import '../../../providers/auth_provider.dart';
 import '../../../providers/property_provider.dart';
 import '../../../models/property_model.dart';
@@ -14,6 +13,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../services/data_service.dart';
 import '../../../services/storage_service.dart';
+import '../../../services/firebase_session_service.dart';
 import '../../../core/widgets/immozone_nav_helper.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../../payment/payment_screen.dart';
@@ -731,18 +731,28 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
               '${AppConstants.iosReaderMode ? '' : ' Veuillez recharger.'}');
           return;
         }
-        _publicationCharge = await ds.consumePublicationRight(user.id,
-            commune: _selectedCommune, days: _selectedDuration,
-            transactionType: _selectedTransaction);
+      }
+
+      // ── Session Firebase requise pour envoyer les photos vers Storage ───────
+      // (règles Storage : request.auth != null). Si l'utilisateur s'est
+      // connecté avant cette version, on lui redemande son mot de passe une
+      // seule fois. AUCUN débit tant que les photos ne sont pas envoyées.
+      if (!mounted) return;
+      final hasSession = await FirebaseSessionService.ensureSession(
+          context, userId: user.id);
+      if (!hasSession) {
+        if (!mounted) return;
+        setState(() => _submitting = false);
+        _err('Confirmation du mot de passe nécessaire pour envoyer vos photos.');
+        return;
       }
 
       // ── ⚡ QW5 : photos vers Firebase Storage (URLs dans Firestore) ──────────
       // AVANT : photos base64 DANS le document (~750 KB/doc) → chaque liste
       // téléchargeait tout (20 annonces ≈ 15 Mo ≈ 60 s sur 4G).
       // APRÈS : upload Storage (CDN Google) + miniature ~15 KB (QW4) pour les
-      // listes → document ~20 KB. FALLBACK : si Storage échoue (réseau,
-      // règles), on retombe sur l'encodage base64 historique — la publication
-      // n'échoue jamais à cause de Storage, et PropertyImage affiche les 2.
+      // listes → document ~20 KB. Plus aucun base64 (hors miniature) : si
+      // l'envoi échoue, la publication s'arrête sans débit.
       final propertyId = 'prop_${DateTime.now().millisecondsSinceEpoch}';
 
       // 1. Collecter les bytes de toutes les photos (principale en [0])
@@ -780,9 +790,9 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
         thumbnail = await StorageService.makeThumbnail(photoBytes.first);
       }
 
-      // 3. Upload Storage ; fallback base64 global si le PREMIER upload échoue
+      // 3. Upload Storage — PLUS de repli base64 : si un envoi échoue, la
+      //    publication s'arrête AVANT tout débit et l'utilisateur réessaie.
       final images = <String>[];
-      bool storageOk = true;
       final storage = StorageService();
       for (int i = 0; i < photoBytes.length; i++) {
         try {
@@ -795,35 +805,18 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
           images.add(url);
         } catch (e) {
           if (kDebugMode) debugPrint('[publish] Storage upload #$i failed: $e');
-          if (i == 0) { storageOk = false; }
-          break; // éviter des annonces mi-Storage mi-base64 incohérentes
+          await storage.deletePropertyPhotos(propertyId); // pas d'orphelins
+          throw const _PhotoUploadException();
         }
       }
-      if (!storageOk || (photoBytes.isNotEmpty && images.isEmpty)) {
-        // ── FALLBACK HISTORIQUE : base64 dans le document ────────────────────
-        images.clear();
-        const int maxDocBytes = 900000; // 900 KB marge sous la limite 1 MB
-        int totalBytes = 0;
-        if (kIsWeb) {
-          for (int i = 0; i < photoBytes.length; i++) {
-            if (totalBytes + photoBytes[i].length > maxDocBytes) break;
-            final ext = photoTypes[i] == 'image/png' ? 'png' : 'jpeg';
-            images.add('data:image/$ext;base64,${base64Encode(photoBytes[i])}');
-            totalBytes += photoBytes[i].length;
-          }
-        } else {
-          // compute() : encodage hors du thread UI (fix crash historique)
-          final allPhotos = [
-            if (_mainPhoto != null) _mainPhoto!,
-            ..._secondaryPhotos,
-          ];
-          final encoded = await compute(encodePhotosToDataUris, <String, dynamic>{
-            'paths': allPhotos.map((x) => x.path).toList(),
-            'names': allPhotos.map((x) => x.name).toList(),
-            'maxBytes': maxDocBytes,
-          });
-          images.addAll(encoded);
-        }
+
+      // 4. Débit du droit de publication — seulement une fois les photos
+      //    envoyées (aucun débit si l'envoi échoue).
+      if (_hasEnoughCredits) {
+        _publicationCharge = await DataService().consumePublicationRight(
+            user.id,
+            commune: _selectedCommune, days: _selectedDuration,
+            transactionType: _selectedTransaction);
       }
       // URLs réseau (mode test / sample) conservées telles quelles
       images.addAll(_imageUrls);
@@ -936,6 +929,10 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
 
   /// Traduit les erreurs techniques en messages lisibles pour l'utilisateur.
   String _friendlyError(String raw) {
+    if (raw.contains(_PhotoUploadException.marker)) {
+      return "L'envoi des photos a échoué. Vérifiez votre connexion et "
+          "réessayez — aucun crédit n'a été débité.";
+    }
     // Firestore document trop volumineux (photos trop grandes)
     if (raw.contains('invalid-argument') && raw.contains('maximum allowed size')) {
       // Extraire la taille réelle si possible
@@ -4547,9 +4544,7 @@ class _PostPropertyAvatarMenu extends StatelessWidget {
     Widget inner;
     if (data != null && data.isNotEmpty) {
       try {
-        final b64 = data.contains(',') ? data.split(',').last : data;
-        final bytes = PropertyImage.bytesFor(b64);
-        inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
+        inner = PropertyImage.avatarImage(data, width: 36, height: 36, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initials());
       } catch (_) {
         inner = _initials();
@@ -4614,28 +4609,10 @@ class _PostPropertyAvatarMenu extends StatelessWidget {
     );
 }
 
-
-/// Fonction TOP-LEVEL executee dans un isolate separe via compute().
-/// Lit chaque photo depuis son chemin, l'encode en base64 data-URI et
-/// s'arrete des que la limite de taille du document Firestore est atteinte.
-/// Doit etre top-level (pas une methode) pour etre utilisable par compute().
-List<String> encodePhotosToDataUris(Map<String, dynamic> args) {
-  final paths = (args['paths'] as List).cast<String>();
-  final names = (args['names'] as List).cast<String>();
-  final maxBytes = args['maxBytes'] as int;
-  final images = <String>[];
-  int totalBytes = 0;
-  for (int i = 0; i < paths.length; i++) {
-    if (totalBytes >= maxBytes) break;
-    try {
-      final bytes = File(paths[i]).readAsBytesSync();
-      if (totalBytes + bytes.length > maxBytes) break;
-      final ext = names[i].toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
-      images.add('data:image/$ext;base64,${base64Encode(bytes)}');
-      totalBytes += bytes.length;
-    } catch (_) {
-      // Photo ignoree si lecture echoue
-    }
-  }
-  return images;
+/// Échec d'envoi d'une photo vers Storage (publication interrompue sans débit).
+class _PhotoUploadException implements Exception {
+  static const marker = 'PhotoUploadException';
+  const _PhotoUploadException();
+  @override
+  String toString() => marker;
 }

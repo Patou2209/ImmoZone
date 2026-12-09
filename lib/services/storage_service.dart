@@ -16,9 +16,10 @@ import 'package:image/image.dart' as img;
 /// RÉTROCOMPATIBILITÉ TOTALE :
 ///   - PropertyImage affiche déjà les 2 formats (base64 ET URLs) ;
 ///   - la v1.5.5 en production lit `images` comme avant (URLs comprises) ;
-///   - en cas d'échec d'upload Storage (réseau, règles), l'appelant retombe
-///     sur l'encodage base64 historique → la publication n'échoue JAMAIS
-///     à cause de Storage.
+///   - plus AUCUN repli base64 (hors miniature) : en cas d'échec d'upload,
+///     l'appelant affiche une erreur et l'utilisateur réessaie. La session
+///     Firebase requise par les règles est garantie par
+///     FirebaseSessionService.ensureSession.
 class StorageService {
   static final StorageService _instance = StorageService._internal();
   factory StorageService() => _instance;
@@ -33,7 +34,7 @@ class StorageService {
   static const int thumbQuality = 55;
 
   /// Upload une photo d'annonce. Retourne l'URL de téléchargement.
-  /// Lève une exception en cas d'échec (l'appelant gère le fallback base64).
+  /// Lève une exception en cas d'échec.
   Future<String> uploadPropertyPhoto({
     required String propertyId,
     required int index,
@@ -54,6 +55,67 @@ class StorageService {
         )
         .timeout(const Duration(seconds: 60));
     return ref.getDownloadURL().timeout(const Duration(seconds: 20));
+  }
+
+  /// Upload un avatar utilisateur → URL. Nom horodaté (le cache CDN de
+  /// 30 jours ne sert jamais l'ancienne photo) ; l'ancien avatar Storage
+  /// [previous] est supprimé en best-effort.
+  Future<String> uploadAvatar({
+    required String userId,
+    required Uint8List bytes,
+    String contentType = 'image/jpeg',
+    String? previous,
+  }) async {
+    final url = await _uploadImage(
+      'avatars/$userId/avatar_${DateTime.now().millisecondsSinceEpoch}',
+      bytes,
+      contentType,
+    );
+    await _deleteIfStorage(previous, 'avatars/$userId/');
+    return url;
+  }
+
+  /// Upload l'image d'une publicité → URL (même logique que les avatars).
+  Future<String> uploadAdImage({
+    required String adId,
+    required Uint8List bytes,
+    String contentType = 'image/jpeg',
+    String? previous,
+  }) async {
+    final url = await _uploadImage(
+      'ads/$adId/image_${DateTime.now().millisecondsSinceEpoch}',
+      bytes,
+      contentType,
+    );
+    await _deleteIfStorage(previous, 'ads/$adId/');
+    return url;
+  }
+
+  Future<String> _uploadImage(
+      String pathNoExt, Uint8List bytes, String contentType) async {
+    final ext = contentType == 'image/png' ? 'png' : 'jpg';
+    final ref = _storage.ref('$pathNoExt.$ext');
+    await ref
+        .putData(
+          bytes,
+          SettableMetadata(
+            contentType: contentType,
+            cacheControl: 'public, max-age=2592000',
+          ),
+        )
+        .timeout(const Duration(seconds: 60));
+    return ref.getDownloadURL().timeout(const Duration(seconds: 20));
+  }
+
+  /// Supprime [url] s'il s'agit d'un fichier Storage sous [prefix].
+  Future<void> _deleteIfStorage(String? url, String prefix) async {
+    if (url == null || !url.startsWith('http')) return;
+    try {
+      final ref = _storage.refFromURL(url);
+      if (ref.fullPath.startsWith(prefix)) await ref.delete();
+    } catch (e) {
+      if (kDebugMode) debugPrint('[StorageService.delete] $e');
+    }
   }
 
   /// Vérifie qu'un upload est bien présent dans Storage avec la taille

@@ -2471,6 +2471,18 @@ class DataService {
     return maps.map(UserModel.fromMap).toList();
   }
 
+  /// Utilisateurs réduits aux champs du parrainage (export Excel parrains) :
+  /// nom, téléphone, code parrain personnel, code saisi et date d'inscription.
+  Future<List<UserModel>> getReferralUsersLight() async {
+    const fields = [
+      'id', 'name', 'phone', 'role', 'myReferralCode', 'sponsorCode',
+      'createdAt',
+    ];
+    final maps = await _fetchCollectionLight('users', fields);
+    if (maps == null) return getUsers(); // fallback SDK complet
+    return maps.map(UserModel.fromMap).toList();
+  }
+
   /// Nombre de messages via agrégation count() — AUCUN document téléchargé.
   Future<int> getMessagesCount() async {
     try {
@@ -2519,6 +2531,38 @@ class DataService {
   Future<Map<String, dynamic>>? _adminStatsInflight;
   static const Duration _adminStatsTtl = Duration(seconds: 15);
 
+  /// Listes brutes du dernier calcul de stats (null avant le 1er calcul).
+  AdminRawData? _adminRaw;
+  AdminRawData? get lastAdminRaw => _adminRaw;
+
+  /// Paiements CONFIRMÉS uniquement (filtre mono-champ → aucun index).
+  /// Les tentatives échouées/annulées/en attente ne sont plus téléchargées.
+  Future<List<PaymentModel>> getConfirmedPayments() async {
+    try {
+      final snap =
+          await _paymentsCol.where('status', isEqualTo: 'confirmed').get();
+      return snap.docs
+          .map((d) => PaymentModel.fromMap(d.data() as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      if (kDebugMode) debugPrint('[getConfirmedPayments] $e');
+      return (await getPayments()).where((p) => p.isConfirmed).toList();
+    }
+  }
+
+  /// Nombre de paiements manuels en attente via count() — aucun document lu.
+  Future<int> getPendingManualPaymentsCount() async {
+    try {
+      final agg = await _paymentsCol
+          .where('status', isEqualTo: 'awaiting_manual')
+          .count()
+          .get();
+      return agg.count ?? 0;
+    } catch (_) {
+      return (await getPendingManualPayments()).length;
+    }
+  }
+
   /// Stats admin — ⚡ réécrit pour la performance :
   ///   • AVANT : getProperties + getUsers + getMessages + getPayments +
   ///     getPendingReports en SÉRIE, documents COMPLETS (photos base64
@@ -2542,22 +2586,45 @@ class DataService {
       try {
         await _ensureFreshToken();
         final results = await Future.wait<dynamic>([
-          getPropertiesLight(),      // 0
-          getUsersLight(),           // 1
-          getMessagesCount(),        // 2
-          getPayments(),             // 3 — docs petits (pas d'images)
-          getPendingReportsCount(),  // 4
-          _getRefundsRaw(),          // 5
-          _getSettings(),            // 6
+          getPropertiesLight(),            // 0
+          getUsersLight(),                 // 1
+          getMessagesCount(),              // 2
+          getConfirmedPayments(),          // 3 — confirmés seulement
+          getPendingReportsCount(),        // 4
+          _getRefundsRaw(),                // 5
+          _getSettings(),                  // 6
+          getPendingManualPaymentsCount(), // 7 — count() agrégé
         ]);
+        final props = results[0] as List<PropertyModel>;
+        final users = results[1] as List<UserModel>;
+        final confirmed = results[3] as List<PaymentModel>;
+        final refunds = results[5] as List<Map<String, dynamic>>;
         final stats = _computeAdminStats(
-          props: results[0] as List<PropertyModel>,
-          users: results[1] as List<UserModel>,
+          props: props,
+          users: users,
           messagesCount: results[2] as int,
-          payments: results[3] as List<PaymentModel>,
+          payments: confirmed,
           pendingReportsCount: results[4] as int,
-          refunds: results[5] as List<Map<String, dynamic>>,
+          refunds: refunds,
           settings: results[6] as Map<String, dynamic>,
+          pendingPaymentsCount: results[7] as int,
+        );
+        // Listes brutes conservées : le dashboard les réutilise pour ses
+        // KPI au lieu de re-télécharger les mêmes collections.
+        _adminRaw = AdminRawData(
+          properties: props,
+          users: users,
+          confirmedPayments: List.of(confirmed)
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+          confirmedRefunds: [
+            for (final r in refunds)
+              if (r['status'] == 'confirmed')
+                {
+                  'amount': ((r['amount'] as num?) ?? 0).toDouble(),
+                  'createdAt':
+                      DateTime.tryParse(r['createdAt'] as String? ?? ''),
+                },
+          ],
         );
         _adminStatsCache = stats;
         _adminStatsCacheAt = DateTime.now();
@@ -2585,6 +2652,7 @@ class DataService {
     required int pendingReportsCount,
     required List<Map<String, dynamic>> refunds,
     required Map<String, dynamic> settings,
+    required int pendingPaymentsCount,
   }) {
     final resetDateStr = settings['revenue_reset_date'] as String?;
     final resetDate =
@@ -2632,8 +2700,7 @@ class DataService {
       'grossRevenue': grossRevenue,
       'totalRefunded': totalRefunded,
       'revenueResetDate': resetDateStr,
-      'pendingPayments':
-          payments.where((p) => p.status == 'awaiting_manual').length,
+      'pendingPayments': pendingPaymentsCount,
       'pendingReports': pendingReportsCount,
       'boostedProperties': props.where((p) => p.isBoostActive).length,
       'freeTrial': isFreeTrial,
@@ -2652,7 +2719,7 @@ class DataService {
   ///         l'admin : 2 listeners snapshots() CIBLÉS et FILTRÉS (annonces
   ///         'En attente' et paiements 'awaiting_manual' — collections quasi
   ///         vides en pratique, donc quelques KB) ;
-  ///       - et un polling léger toutes les 60 s pour le reste (CA, users…).
+  ///       - et un polling léger toutes les 5 min (coupé quand le stream est en pause).
   Stream<Map<String, dynamic>> adminStatsStream() {
     final controller = StreamController<Map<String, dynamic>>();
     Timer? pollTimer;
@@ -2672,39 +2739,51 @@ class DataService {
       }
     }
 
-    // 1. Émission initiale immédiate (cache 15 s partagé avec _load()
-    //    du dashboard → pas de double téléchargement à l'ouverture).
-    refresh();
-
     // 2. Temps réel CIBLÉ : requêtes filtrées sur les files d'attente admin
     //    (snapshots de quelques documents, pas de photos lourdes en pratique).
-    bool primedPending = false, primedPayments = false;
-    subs.add(_propertiesCol
-        .where('status', isEqualTo: 'En attente')
-        .snapshots()
-        .listen((_) {
-      if (!primedPending) { primedPending = true; return; } // snapshot initial
-      refresh(force: true);
-    }, onError: (_) {}));
-    subs.add(_paymentsCol
-        .where('status', isEqualTo: 'awaiting_manual')
-        .snapshots()
-        .listen((_) {
-      if (!primedPayments) { primedPayments = true; return; }
-      refresh(force: true);
-    }, onError: (_) {}));
+    // 3. Polling léger (toutes les 5 min) pour le reste (CA, users…).
+    // ⚡ PERF : listeners + polling sont COUPÉS quand l'abonné met le stream
+    // en pause (onglet dashboard masqué, app en arrière-plan) et relancés
+    // à la reprise avec un rafraîchissement immédiat.
+    void start({bool force = false}) {
+      refresh(force: force);
+      bool primedPending = false, primedPayments = false;
+      subs.add(_propertiesCol
+          .where('status', isEqualTo: 'En attente')
+          .snapshots()
+          .listen((_) {
+        if (!primedPending) { primedPending = true; return; } // snapshot initial
+        refresh(force: true);
+      }, onError: (_) {}));
+      subs.add(_paymentsCol
+          .where('status', isEqualTo: 'awaiting_manual')
+          .snapshots()
+          .listen((_) {
+        if (!primedPayments) { primedPayments = true; return; }
+        refresh(force: true);
+      }, onError: (_) {}));
+      pollTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+        refresh(force: true);
+      });
+    }
 
-    // 3. Polling léger pour les autres indicateurs (CA, users, messages…).
-    pollTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      refresh(force: true);
-    });
-
-    controller.onCancel = () async {
+    Future<void> stop() async {
       pollTimer?.cancel();
-      for (final s in subs) {
+      pollTimer = null;
+      final old = List.of(subs);
+      subs.clear();
+      for (final s in old) {
         await s.cancel();
       }
-    };
+    }
+
+    // 1. Émission initiale immédiate (cache 15 s partagé avec _load()
+    //    du dashboard → pas de double téléchargement à l'ouverture).
+    start();
+
+    controller.onPause = () { stop(); };
+    controller.onResume = () => start(force: true);
+    controller.onCancel = stop;
     return controller.stream;
   }
 
@@ -3723,12 +3802,17 @@ class DataService {
     }
   }
 
-  /// Retourne tous les logs de contact (triés du plus récent au plus ancien).
-  Future<List<Map<String, dynamic>>> getContactLogs() async {
+  /// Logs de contact triés du plus récent au plus ancien.
+  /// [since] borne la lecture (⚡ PERF : la collection grossit à chaque clic) ;
+  /// filtre + tri sur le MÊME champ → aucun index composite requis.
+  Future<List<Map<String, dynamic>>> getContactLogs({DateTime? since}) async {
     try {
-      final snap = await _contactLogsCol
-          .orderBy('created_at', descending: true)
-          .get();
+      Query q = _contactLogsCol;
+      if (since != null) {
+        q = q.where('created_at',
+            isGreaterThanOrEqualTo: Timestamp.fromDate(since));
+      }
+      final snap = await q.orderBy('created_at', descending: true).get();
       return snap.docs
           .map((d) => d.data() as Map<String, dynamic>)
           .toList();
@@ -3916,4 +4000,20 @@ class DataService {
       if (kDebugMode) debugPrint('[DataService.applyUserReferralCommission] $e');
     }
   }
+}
+
+/// Listes brutes utilisées pour calculer les stats admin — partagées avec le
+/// dashboard (KPI) pour éviter un second téléchargement des collections.
+class AdminRawData {
+  final List<PropertyModel> properties;
+  final List<UserModel> users;
+  final List<PaymentModel> confirmedPayments; // triés createdAt DESC
+  final List<Map<String, dynamic>> confirmedRefunds; // {amount, createdAt}
+
+  const AdminRawData({
+    required this.properties,
+    required this.users,
+    required this.confirmedPayments,
+    required this.confirmedRefunds,
+  });
 }

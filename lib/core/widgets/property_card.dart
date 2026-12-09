@@ -77,11 +77,9 @@ class PropertyCard extends StatelessWidget {
 
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = PropertyImage.bytesFor(b64);
         // cacheWidth : décoder l'avatar à sa taille d'affichage (x3 pour les
         // écrans haute densité) au lieu de la pleine résolution → RAM réduite.
-        inner = Image.memory(bytes, width: size, height: size,
+        inner = PropertyImage.avatarImage(avatarData, width: size, height: size,
             fit: BoxFit.cover,
             cacheWidth: (size * 3).round(),
             errorBuilder: (_, __, ___) => _initialsAvatar(size));

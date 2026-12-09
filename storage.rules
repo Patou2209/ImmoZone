@@ -30,6 +30,26 @@ service firebase.storage {
       allow delete: if request.auth != null;
     }
 
+    // Avatars : avatars/{userId}/avatar_<ts>.jpg — chacun n'écrit QUE
+    // dans son propre dossier (uid de la session = id du document users).
+    match /avatars/{userId}/{file} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+                   && request.auth.uid == userId
+                   && request.resource.size < 2 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Images des publicités (créées par les admins) : ads/{adId}/image_<ts>.jpg
+    match /ads/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+                   && request.resource.size < 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if request.auth != null;
+    }
+
     // Par défaut : rien d'autre n'est accessible.
     match /{allPaths=**} {
       allow read, write: if false;

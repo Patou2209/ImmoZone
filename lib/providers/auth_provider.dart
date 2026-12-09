@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../models/user_model.dart';
 import '../services/data_service.dart';
 import '../services/phone_auth_service.dart';
+import '../services/firebase_session_service.dart';
 import '../core/utils/text_formatter.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -233,6 +234,22 @@ class AuthProvider extends ChangeNotifier {
           );
         } catch (_) {
           // Non-bloquant : l'admin peut quand même accéder via session Firestore
+        }
+      }
+
+      // Session Firebase pour TOUS les comptes (Cloud Function
+      // loginWithPassword → custom token) : sans elle, les règles Storage
+      // refusent l'envoi des photos. Non bloquant : en cas d'échec, la
+      // connexion réussit quand même et la session sera redemandée avant
+      // le premier envoi de photo (FirebaseSessionService.ensureSession).
+      if (_auth.currentUser == null) {
+        try {
+          await FirebaseSessionService.signInWithPassword(
+            userId: userProfile.id,
+            password: password,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('[AuthProvider] session Firebase: $e');
         }
       }
 

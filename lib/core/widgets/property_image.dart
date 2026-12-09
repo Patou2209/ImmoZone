@@ -75,6 +75,37 @@ class PropertyImage extends StatelessWidget {
   /// chaque build crée un nouveau buffer → cache d'images Flutter manqué →
   /// l'image est re-décodée en bitmap à CHAQUE rebuild (et clignote). Ici,
   /// la même chaîne renvoie toujours le MÊME buffer.
+  /// Avatar : URL Storage (https) OU base64 historique (data URI / brut).
+  /// Lève [FormatException] si le base64 est invalide (l'appelant affiche
+  /// alors les initiales, comme avant).
+  static Widget avatarImage(
+    String data, {
+    double? width,
+    double? height,
+    BoxFit fit = BoxFit.cover,
+    int? cacheWidth,
+    ImageErrorWidgetBuilder? errorBuilder,
+  }) {
+    if (data.startsWith('http')) {
+      return CachedNetworkImage(
+        imageUrl: data,
+        width: width,
+        height: height,
+        fit: fit,
+        memCacheWidth: cacheWidth,
+        errorWidget: errorBuilder == null
+            ? null
+            : (ctx, _, err) => errorBuilder(ctx, err, null),
+      );
+    }
+    return Image.memory(bytesFor(data),
+        width: width,
+        height: height,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        errorBuilder: errorBuilder);
+  }
+
   static Uint8List bytesFor(String data) {
     final key = data.hashCode;
     final cached = _bytesCache[key];

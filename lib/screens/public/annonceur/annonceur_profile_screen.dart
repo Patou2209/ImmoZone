@@ -74,9 +74,7 @@ class _AnnonceurProfileScreenState extends State<AnnonceurProfileScreen> {
     Widget inner;
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = PropertyImage.bytesFor(b64);
-        inner = Image.memory(bytes, fit: BoxFit.cover,
+        inner = PropertyImage.avatarImage(avatarData, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initialsText(initials, radius));
       } catch (_) {
         inner = _initialsText(initials, radius);
@@ -126,10 +124,7 @@ class _AnnonceurProfileScreenState extends State<AnnonceurProfileScreen> {
           InteractiveViewer(
             child: Center(child: Builder(builder: (ctx) {
               try {
-                final b64 = avatarData.contains(',')
-                    ? avatarData.split(',').last : avatarData;
-                final bytes = PropertyImage.bytesFor(b64);
-                return Image.memory(bytes, fit: BoxFit.contain,
+                return PropertyImage.avatarImage(avatarData, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);
               } catch (_) {

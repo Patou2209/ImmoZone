@@ -6,7 +6,6 @@ import '../../../core/utils/text_formatter.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
-import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
 import '../../../providers/auth_provider.dart';
@@ -23,6 +22,8 @@ import '../../../services/data_service.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../parrainage/user_parrainage_screen.dart';
 import '../../../core/widgets/property_image.dart';
+import '../../../services/storage_service.dart';
+import '../../../services/firebase_session_service.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -416,13 +417,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     final avatarData = user?.avatar;
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        // L'avatar est stocké en base64 (data:image/jpeg;base64,...)
-        final base64Str = avatarData.contains(',')
-            ? avatarData.split(',').last
-            : avatarData;
-        final bytes = PropertyImage.bytesFor(base64Str);
         return ClipOval(
-          child: Image.memory(bytes,
+          child: PropertyImage.avatarImage(avatarData,
               width: 84, height: 84, fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => _initialsWidget(user)),
         );
@@ -458,11 +454,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             child: Center(
               child: Builder(builder: (ctx) {
                 try {
-                  final base64Str = avatarData.contains(',')
-                      ? avatarData.split(',').last
-                      : avatarData;
-                  final bytes = PropertyImage.bytesFor(base64Str);
-                  return Image.memory(bytes,
+                  return PropertyImage.avatarImage(avatarData,
                       fit: BoxFit.contain,
                       width: MediaQuery.of(context).size.width,
                       height: MediaQuery.of(context).size.height);
@@ -520,12 +512,25 @@ class _ProfileScreenState extends State<ProfileScreen>
         bytes = await File(picked.path).readAsBytes();
       }
 
-      // Encoder en base64 (data URL)
-      final ext = picked.name.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
-      final dataUrl = 'data:image/$ext;base64,${base64Encode(bytes)}';
+      // Envoi vers Firebase Storage (plus de base64 dans Firestore) —
+      // session Firebase requise par les règles Storage.
+      if (!context.mounted) return;
+      final hasSession =
+          await FirebaseSessionService.ensureSession(context, userId: user.id);
+      if (!hasSession) {
+        throw Exception(
+            'Confirmation du mot de passe nécessaire pour changer votre photo.');
+      }
+      final isPng = picked.name.toLowerCase().endsWith('.png');
+      final avatarUrl = await StorageService().uploadAvatar(
+        userId: user.id,
+        bytes: bytes,
+        contentType: isPng ? 'image/png' : 'image/jpeg',
+        previous: user.avatar,
+      );
 
-      // Sauvegarder dans Firestore via updateUser
-      final updatedUser = user.copyWith(avatar: dataUrl);
+      // Sauvegarder l'URL dans Firestore via updateUser
+      final updatedUser = user.copyWith(avatar: avatarUrl);
       await _ds.updateUser(updatedUser);
 
       // Mettre à jour la session locale dans AuthProvider

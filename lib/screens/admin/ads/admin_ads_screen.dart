@@ -1,4 +1,3 @@
-import 'dart:convert';
 import '../../../core/utils/error_helper.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -8,6 +7,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../models/ad_model.dart';
 import '../../../services/data_service.dart';
 import '../../../core/widgets/property_image.dart';
+import '../../../services/storage_service.dart';
+import '../../../services/firebase_session_service.dart';
 
 class AdminAdsScreen extends StatefulWidget {
   const AdminAdsScreen({super.key});
@@ -486,6 +487,7 @@ class _AdFormSheetState extends State<_AdFormSheet> {
   String _imageBase64 = '';
   // Aperçu en mémoire pour affichage
   XFile? _pickedImage;
+  Uint8List? _pickedBytes; // nouvelle image, envoyée vers Storage au save
   final _imagePicker = ImagePicker();
 
   late String _linkType;
@@ -520,7 +522,7 @@ class _AdFormSheetState extends State<_AdFormSheet> {
     super.dispose();
   }
 
-  /// Ouvre la galerie et convertit l'image sélectionnée en base64
+  /// Ouvre la galerie ; l'image est envoyée vers Storage à l'enregistrement
   Future<void> _pickImageFromGallery() async {
     try {
       final xfile = await _imagePicker.pickImage(
@@ -531,10 +533,9 @@ class _AdFormSheetState extends State<_AdFormSheet> {
       );
       if (xfile == null || !mounted) return;
       final bytes = await xfile.readAsBytes();
-      final b64 = 'data:image/jpeg;base64,${base64Encode(bytes)}';
       setState(() {
         _pickedImage = xfile;
-        _imageBase64 = b64;
+        _pickedBytes = bytes;
       });
     } catch (e) {
       if (mounted) {
@@ -549,6 +550,7 @@ class _AdFormSheetState extends State<_AdFormSheet> {
 
   void _removeImage() => setState(() {
     _pickedImage = null;
+    _pickedBytes = null;
     _imageBase64 = '';
   });
 
@@ -571,10 +573,29 @@ class _AdFormSheetState extends State<_AdFormSheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
+      // Nouvelle image → Firebase Storage (plus de base64 dans Firestore)
+      String imageUrl = _imageBase64;
+      final picked = _pickedBytes;
+      if (picked != null) {
+        final hasSession = await FirebaseSessionService.ensureSession(
+            context, userId: DataService().currentUserId);
+        if (!hasSession) {
+          throw Exception(
+              "Confirmation du mot de passe nécessaire pour envoyer l'image.");
+        }
+        final isPng =
+            _pickedImage?.name.toLowerCase().endsWith('.png') ?? false;
+        imageUrl = await StorageService().uploadAdImage(
+          adId: widget.ad?.id ?? 'new_${DateTime.now().millisecondsSinceEpoch}',
+          bytes: picked,
+          contentType: isPng ? 'image/png' : 'image/jpeg',
+          previous: widget.ad?.imageUrl,
+        );
+      }
       await widget.onSave({
         'title': _titleCtrl.text.trim(),
         'subtitle': _subtitleCtrl.text.trim(),
-        'imageUrl': _imageBase64,
+        'imageUrl': imageUrl,
         'linkType': _linkType,
         // Nettoyer tous les espaces invisibles avant sauvegarde
         'linkValue': _linkValueCtrl.text.replaceAll(RegExp(r'[\s\u00A0\u200B\uFEFF]'), ''),
@@ -768,7 +789,7 @@ class _AdFormSheetState extends State<_AdFormSheet> {
 
   /// Widget sélecteur d'image depuis la galerie
   Widget _buildImagePicker() {
-    final hasImage = _imageBase64.isNotEmpty;
+    final hasImage = _imageBase64.isNotEmpty || _pickedBytes != null;
     return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
       onTap: hasImage ? null : _pickImageFromGallery,
       child: Container(
@@ -864,7 +885,19 @@ class _AdFormSheetState extends State<_AdFormSheet> {
 
   /// Affiche l'aperçu de l'image sélectionnée (base64 ou fichier local)
   Widget _buildPreviewImage() {
-    // Sur web on ne peut pas utiliser File — on lit depuis le base64
+    final picked = _pickedBytes;
+    if (picked != null) {
+      return Image.memory(picked,
+          width: double.infinity, height: 160, fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _previewFallback());
+    }
+    // Image existante déjà sur Storage
+    if (_imageBase64.startsWith('http')) {
+      return Image.network(_imageBase64,
+          width: double.infinity, height: 160, fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _previewFallback());
+    }
+    // Image existante historique en base64
     if (_imageBase64.isNotEmpty) {
       try {
         final b64 = _imageBase64.contains(',')

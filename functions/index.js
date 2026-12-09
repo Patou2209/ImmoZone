@@ -2000,6 +2000,65 @@ exports.verifyWhatsAppOtp = onRequest(
 );
 
 /**
+ * loginWithPassword — POST {userId, password}
+ * Ouvre une VRAIE session Firebase Auth pour les comptes « téléphone + mot de
+ * passe » (jusqu'ici sans session : request.auth == null → envois Storage
+ * refusés → photos/avatars retombaient en base64 dans Firestore).
+ *   1. Lit users/{userId} côté serveur (Admin SDK) et compare le mot de passe
+ *   2. Anti-force brute : 10 échecs max par compte sur 15 min
+ *   3. Renvoie un custom token (uid = id du document users) → l'app appelle
+ *      signInWithCustomToken.
+ * Le mot de passe n'est jamais journalisé ni renvoyé.
+ */
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60000;
+
+exports.loginWithPassword = onRequest(
+  { region: 'us-central1', cors: true },
+  async (req, res) => {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'POST requis' });
+    try {
+      const { userId, password } = req.body || {};
+      if (typeof userId !== 'string' || !userId || userId.includes('/') ||
+          typeof password !== 'string' || !password) {
+        return res.status(400).json({ error: 'userId et password requis' });
+      }
+
+      const attemptsRef = db.collection('login_attempts').doc(userId);
+      const now = Date.now();
+      const attemptsSnap = await attemptsRef.get();
+      const recentFailures = attemptsSnap.exists
+        ? (attemptsSnap.data().failures || []).filter((t) => t > now - LOGIN_WINDOW_MS)
+        : [];
+      if (recentFailures.length >= LOGIN_MAX_FAILURES) {
+        const retryInSec = Math.ceil((recentFailures[0] + LOGIN_WINDOW_MS - now) / 1000);
+        return res.status(429).json({
+          error: `Trop de tentatives. Réessayez dans ${Math.ceil(retryInSec / 60)} min.`,
+          retryAfterSeconds: retryInSec,
+        });
+      }
+
+      const userSnap = await db.collection('users').doc(userId).get();
+      const stored = userSnap.exists ? userSnap.data().password : null;
+      if (typeof stored !== 'string' || stored.length === 0 || stored !== password) {
+        await attemptsRef.set({ failures: [...recentFailures, now] });
+        return res.status(401).json({ error: 'Numéro ou mot de passe incorrect.' });
+      }
+      if (userSnap.data().isActive === false) {
+        return res.status(403).json({ error: 'Ce compte est désactivé.' });
+      }
+
+      if (attemptsSnap.exists) await attemptsRef.delete();
+      const customToken = await admin.auth().createCustomToken(userId, { authMethod: 'password' });
+      return res.json({ success: true, token: customToken, uid: userId });
+    } catch (err) {
+      console.error('loginWithPassword error:', err);
+      return res.status(500).json({ error: 'Erreur interne' });
+    }
+  }
+);
+
+/**
  * changePhoneNumber — POST {userId, newPhone, code}
  * Modification du numéro de téléphone d'un utilisateur (depuis ses Réglages).
  * Flux côté app : sendWhatsAppOtp(newPhone) → l'utilisateur reçoit le code sur

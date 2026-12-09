@@ -12,6 +12,7 @@ import '../../../models/property_model.dart';
 import '../../../models/payment_model.dart';
 import '../../../models/user_model.dart';
 import '../../../services/data_service.dart';
+import '../../../services/referral_export_service.dart';
 import '../properties/admin_property_detail_screen.dart';
 import '../payments/admin_payments_screen.dart';
 import '../../public/home/public_home_screen.dart';
@@ -22,7 +23,8 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen>
+    with WidgetsBindingObserver {
   final _ds = DataService();
   Map<String, dynamic> _stats = {};
   List<PropertyModel> _pendingProps = [];
@@ -43,23 +45,96 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   List<Map<String, dynamic>> _contactLogs = [];
   // ── Stats TEMPS RÉEL — alimentées par les snapshots Firestore ──────────
   StreamSubscription<Map<String, dynamic>>? _statsSub;
+  bool _exportingParrains = false;
+
+  // ── Mémo des KPI ────────────────────────────────────────────────────────
+  // ⚡ PERF : les getters KPI (filtres, histogrammes, classements) étaient
+  // recalculés à CHAQUE build (O(jours × utilisateurs), 24 passes sur les
+  // logs de contact…). Ils sont maintenant calculés une seule fois tant que
+  // les données, la période, la date de reset du CA et le jour sont inchangés.
+  int _dataVersion = 0;
+  Object? _memoKey;
+  final Map<String, Object?> _memoValues = {};
+
+  T _memo<T>(String name, T Function() compute) {
+    final now = DateTime.now();
+    final key = (_dataVersion, _kpiPeriod, _stats['revenueResetDate'],
+        now.year, now.month, now.day);
+    if (key != _memoKey) {
+      _memoKey = key;
+      _memoValues.clear();
+    }
+    if (_memoValues.containsKey(name)) return _memoValues[name] as T;
+    final v = compute();
+    _memoValues[name] = v;
+    return v;
+  }
+
+  // ── Pause du temps réel quand le dashboard n'est pas visible ────────────
+  // (onglet admin masqué par l'IndexedStack ou app en arrière-plan) :
+  // plus aucun listener ni polling ne tourne pour rien.
+  bool _tabVisible = true;
+  bool _appResumed = true;
+
+  void _syncStreamPause() {
+    final sub = _statsSub;
+    if (sub == null) return;
+    final shouldRun = _tabVisible && _appResumed;
+    if (shouldRun && sub.isPaused) {
+      sub.resume();
+    } else if (!shouldRun && !sub.isPaused) {
+      sub.pause();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // L'IndexedStack désactive TickerMode pour les onglets non affichés.
+    _tabVisible = TickerMode.valuesOf(context).enabled;
+    _syncStreamPause();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    _syncStreamPause();
+  }
+
+  /// Reprend les listes brutes du dernier calcul de stats (aucune requête).
+  void _applyRaw() {
+    final raw = _ds.lastAdminRaw;
+    if (raw == null) return;
+    _confirmedPayments = raw.confirmedPayments;
+    _allUsers = raw.users;
+    _allProperties = raw.properties;
+    _confirmedRefunds = raw.confirmedRefunds;
+    _dataVersion++;
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _load();
       // Stats en TEMPS RÉEL : chaque changement Firestore (annonce activée,
       // paiement validé, nouvel utilisateur…) met à jour les cartes
       // instantanément, sans pull-to-refresh.
       _statsSub = _ds.adminStatsStream().listen((s) {
-        if (mounted) setState(() => _stats = s);
+        if (!mounted) return;
+        setState(() {
+          _stats = s;
+          _applyRaw(); // KPI à jour avec les mêmes données, sans requête
+        });
       });
+      _syncStreamPause();
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _statsSub?.cancel();
     super.dispose();
   }
@@ -96,27 +171,45 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     });
 
     // Phase 2 — KPI secondaires (non bloquants)
-    // ⚡ PERF : getUsersLight/getPropertiesLight = métadonnées SANS les
-    // avatars/photos base64 (projection REST). Les KPI n'utilisent que
-    // role/createdAt/city/commune (users) et status/ownerId/dates (props)
-    // → ~50 KB téléchargés au lieu de ~15 Mo (docs complets).
-    final secondary = await Future.wait([
-      _ds.getPayments(),                 // 0 — paiements confirmés pour KPI
-      _ds.getUsersLight(),               // 1 — users (léger) pour KPI 2
-      _ds.getPropertiesLight(),          // 2 — properties (léger) pour KPI 2
-      _ds.getContactLogs(),              // 3 — logs de contact pour KPI 3
-      _ds.getConfirmedRefunds(),         // 4 — remboursements pour Recette KPI
-    ]);
+    // ⚡ PERF : paiements, users, annonces et remboursements viennent du
+    // calcul de stats de la phase 1 (lastAdminRaw) → plus de second
+    // téléchargement des mêmes collections. Seuls les logs de contact sont
+    // lus, bornés à l'année en cours (+ 7 j pour la vue « semaine » début
+    // janvier) au lieu de tout l'historique.
+    final now = DateTime.now();
+    final yearStart = DateTime(now.year, 1, 1);
+    final weekAgo = now.subtract(const Duration(days: 7));
+    final logs = await _ds.getContactLogs(
+        since: weekAgo.isBefore(yearStart) ? weekAgo : yearStart);
     if (!mounted) return;
-    final allPayments = secondary[0] as List<PaymentModel>;
     setState(() {
-      _confirmedPayments = allPayments.where((p) => p.isConfirmed).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      _allUsers = secondary[1] as List<UserModel>;
-      _allProperties = secondary[2] as List<PropertyModel>;
-      _contactLogs = secondary[3] as List<Map<String, dynamic>>;
-      _confirmedRefunds = secondary[4] as List<Map<String, dynamic>>;
+      _applyRaw();
+      _contactLogs = logs;
+      _dataVersion++;
     });
+  }
+
+  Future<void> _exportParrains() async {
+    setState(() => _exportingParrains = true);
+    String msg;
+    bool ok = true;
+    try {
+      final count = await ReferralExportService.export(_ds);
+      msg = count == 0
+          ? 'Aucun parrain avec des filleuls — fichier vide exporté'
+          : 'Export Excel prêt : $count parrain${count > 1 ? 's' : ''}';
+    } catch (e) {
+      ok = false;
+      msg = 'Export impossible : ${ErrorHelper.friendly(e)}';
+    }
+    if (!mounted) return;
+    setState(() => _exportingParrains = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, style: const TextStyle(fontFamily: 'Poppins')),
+      backgroundColor: ok ? AppTheme.successColor : AppTheme.errorColor,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ));
   }
 
   Future<void> _validatePaymentFromDashboard(PaymentModel payment, bool approve) async {
@@ -1282,6 +1375,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   // ── 3. Efficacité du Matchmaking ─────────────────────────
                   SliverToBoxAdapter(child: _buildKpiMatchmaking()),
 
+                  // ── Export Excel des parrains ────────────────────────────
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _exportingParrains ? null : _exportParrains,
+                          icon: _exportingParrains
+                              ? const SizedBox(width: 18, height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.table_view_rounded),
+                          label: const Text('Exporter les parrains (Excel)',
+                              style: TextStyle(fontFamily: 'Poppins',
+                                  fontWeight: FontWeight.w600)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.primaryColor,
+                            side: const BorderSide(color: AppTheme.primaryColor),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
                   // ── Annonces en attente ───────────────────────────────────
                   if (_pendingProps.isNotEmpty) ...[
                     SliverToBoxAdapter(
@@ -1663,7 +1783,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ── Getters KPI Performance du Marché & Monétisation ─────────────────
-  List<PaymentModel> get _kpiFiltered {
+  List<PaymentModel> get _kpiFiltered => _memo('_kpiFiltered', () {
     final now = DateTime.now();
     DateTime from;
     switch (_kpiPeriod) {
@@ -1679,10 +1799,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       from = resetDate;
     }
     return _confirmedPayments.where((p) => p.createdAt.isAfter(from)).toList();
-  }
+  });
 
   /// Remboursements confirmés sur la même période que _kpiFiltered
-  double get _kpiRefunded {
+  double get _kpiRefunded => _memo('_kpiRefunded', () {
     final now = DateTime.now();
     DateTime from;
     switch (_kpiPeriod) {
@@ -1698,7 +1818,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         .where((r) => r['createdAt'] != null &&
             (r['createdAt'] as DateTime).isAfter(from))
         .fold(0.0, (s, r) => s + (r['amount'] as double));
-  }
+  });
 
   /// Recette NETTE de la période = paiements confirmés − remboursements
   /// (cohérent avec la carte 'Revenus' des Statistiques Générales)
@@ -1718,16 +1838,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       .where((p) => p.productType == 'ads')
       .fold(0.0, (s, p) => s + p.amount);
 
-  int get _kpiUniqueAnnonceurs {
+  int get _kpiUniqueAnnonceurs => _memo('_kpiUniqueAnnonceurs', () {
     final ids = _kpiFiltered.map((p) => p.userId).toSet();
     return ids.isEmpty ? 1 : ids.length;
-  }
+  });
 
   double get _kpiArpa =>
       _kpiUniqueAnnonceurs > 0 ? _kpiTotalRevenue / _kpiUniqueAnnonceurs : 0.0;
 
   // Données périodiques (barres)
-  Map<String, double> _kpiBuildChartData() {
+  Map<String, double> _kpiBuildChartData() => _memo('_kpiBuildChartData', () {
     final result = <String, double>{};
     final now = DateTime.now();
     if (_kpiPeriod == 'annee') {
@@ -1751,14 +1871,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       }
     }
     return result;
-  }
+  });
 
   // Données cumulées (courbe)
-  List<MapEntry<String, double>> _kpiBuildCumulativeData() {
+  List<MapEntry<String, double>> _kpiBuildCumulativeData() => _memo('_kpiBuildCumulativeData', () {
     final entries = _kpiBuildChartData().entries.toList();
     double cumul = 0.0;
     return entries.map((e) { cumul += e.value; return MapEntry(e.key, cumul); }).toList();
-  }
+  });
 
   // ── Construire le bloc KPI complet ────────────────────────────────────
   Widget _buildKpiMarche() {
@@ -2048,7 +2168,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   // ── Getters KPI 2 : Audience ──────────────────────────────────────────────
 
   // Visiteurs = utilisateurs avec role 'demandeur', filtrés sur la période KPI
-  List<UserModel> get _kpi2Visitors {
+  List<UserModel> get _kpi2Visitors => _memo('_kpi2Visitors', () {
     final now = DateTime.now();
     DateTime from;
     switch (_kpiPeriod) {
@@ -2059,25 +2179,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
     return _allUsers.where((u) =>
         u.role == 'demandeur' && u.createdAt.isAfter(from)).toList();
-  }
+  });
 
   // Tous les demandeurs (toutes périodes, pour le gauge)
-  List<UserModel> get _kpi2AllVisitors =>
-      _allUsers.where((u) => u.role == 'demandeur').toList();
+  List<UserModel> get _kpi2AllVisitors => _memo('_kpi2AllVisitors',
+      () => _allUsers.where((u) => u.role == 'demandeur').toList());
 
   // Annonceurs actifs (ont au moins 1 annonce active)
-  int get _kpi2ActiveAnnonceurs {
+  int get _kpi2ActiveAnnonceurs => _memo('_kpi2ActiveAnnonceurs', () {
     final ids = _allProperties
         .where((p) => p.status == 'Actif' && !p.isExpired)
         .map((p) => p.ownerId)
         .toSet();
     return ids.length;
-  }
+  });
 
   // Taux de renouvellement = annonceurs qui ont republié (propriété créée dans
   // les 15 jours après expiration d'une annonce précédente du même owner).
   // Approx : ratio annonceurs ayant ≥2 annonces / total annonceurs.
-  double get _kpi2RenewalRate {
+  double get _kpi2RenewalRate => _memo('_kpi2RenewalRate', () {
     if (_allProperties.isEmpty) return 0.0;
     final byOwner = <String, int>{};
     for (final p in _allProperties) {
@@ -2087,10 +2207,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (owners == 0) return 0.0;
     final renewed = byOwner.values.where((c) => c >= 2).length;
     return renewed / owners;
-  }
+  });
 
   // Classement villes par nombre d'utilisateurs (demandeurs)
-  List<MapEntry<String, int>> get _kpi2CityRanking {
+  List<MapEntry<String, int>> get _kpi2CityRanking => _memo('_kpi2CityRanking', () {
     final counts = <String, int>{};
     for (final u in _kpi2AllVisitors) {
       final city = (u.city ?? '').trim();
@@ -2100,10 +2220,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final sorted = counts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return sorted.take(5).toList();
-  }
+  });
 
   // Classement communes par nombre d'utilisateurs (demandeurs)
-  List<MapEntry<String, int>> get _kpi2CommuneRanking {
+  List<MapEntry<String, int>> get _kpi2CommuneRanking => _memo('_kpi2CommuneRanking', () {
     final counts = <String, int>{};
     for (final u in _kpi2AllVisitors) {
       final commune = (u.commune ?? '').trim();
@@ -2113,10 +2233,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final sorted = counts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return sorted.take(5).toList();
-  }
+  });
 
   // Histogramme visiteurs par période (même logique que KPI1 mais avec users)
-  Map<String, int> _kpi2BuildVisitorChart() {
+  Map<String, int> _kpi2BuildVisitorChart() => _memo('_kpi2BuildVisitorChart', () {
     final result = <String, int>{};
     final now = DateTime.now();
     if (_kpiPeriod == 'annee') {
@@ -2140,7 +2260,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       }
     }
     return result;
-  }
+  });
 
   // ── Construire le bloc KPI 2 ───────────────────────────────────────────────
   Widget _buildKpiAudience() {
@@ -2506,7 +2626,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   // ── Getters KPI 3 : Matchmaking ───────────────────────────────────────────
 
   /// Filtre les contact_logs sur la période courante (_kpiPeriod).
-  List<Map<String, dynamic>> get _kpi3Filtered {
+  List<Map<String, dynamic>> get _kpi3Filtered => _memo('_kpi3Filtered', () {
     final now = DateTime.now();
     DateTime from;
     switch (_kpiPeriod) {
@@ -2521,7 +2641,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       final dt = DateTime.tryParse(raw);
       return dt != null && dt.isAfter(from);
     }).toList();
-  }
+  });
 
   int get _kpi3WaClicks =>
       _kpi3Filtered.where((l) => l['type'] == 'whatsapp').length;
@@ -2532,17 +2652,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   int get _kpi3TotalLeads => _kpi3WaClicks + _kpi3CallClicks;
 
   /// Taux de conversion : leads / annonces actives (≤ 1.0 pour affichage jauge)
-  double get _kpi3ConversionRate {
+  double get _kpi3ConversionRate => _memo('_kpi3ConversionRate', () {
     final active = _allProperties
         .where((p) => p.status == 'Actif' && !p.isExpired)
         .length;
     if (active == 0) return 0.0;
     final ratio = _kpi3TotalLeads / active;
     return ratio.clamp(0.0, double.infinity); // peut dépasser 1
-  }
+  });
 
   /// Histogramme mensuel : retourne 12 mois avec wa+call counts
-  List<_Kpi3MonthBar> _kpi3BuildMonthlyData() {
+  List<_Kpi3MonthBar> _kpi3BuildMonthlyData() => _memo('_kpi3BuildMonthlyData', () {
     const months = ['Jan','Fév','Mar','Avr','Mai','Jun',
                      'Jul','Aoû','Sep','Oct','Nov','Déc'];
     final now = DateTime.now();
@@ -2564,7 +2684,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       }).length;
       return _Kpi3MonthBar(label: months[i], wa: wa, call: call);
     });
-  }
+  });
 
   // ── Bloc KPI 3 ────────────────────────────────────────────────────────────
   Widget _buildKpiMatchmaking() {

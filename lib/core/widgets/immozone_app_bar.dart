@@ -178,9 +178,7 @@ class _AvatarPopupMenu extends StatelessWidget {
     Widget inner;
     if (data != null && data.isNotEmpty) {
       try {
-        final b64 = data.contains(',') ? data.split(',').last : data;
-        final bytes = PropertyImage.bytesFor(b64);
-        inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
+        inner = PropertyImage.avatarImage(data, width: 36, height: 36, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initials());
       } catch (_) {
         inner = _initials();

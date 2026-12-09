@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import '../../../core/utils/error_helper.dart';
@@ -11,6 +10,8 @@ import '../../../models/property_model.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../services/storage_service.dart';
+import '../../../services/firebase_session_service.dart';
+import '../../../services/data_service.dart';
 import '../../../core/widgets/property_image.dart';
 
 class EditPropertyScreen extends StatefulWidget {
@@ -180,23 +181,6 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
 
   bool get _isLocation => _selectedTransaction == 'Location';
 
-  /// FALLBACK HISTORIQUE : encode les nouvelles photos en base64 dans le
-  /// document (limite 900 KB) — utilisé uniquement si l'upload Storage échoue.
-  /// Retourne [fallback] (anciennes images) si aucune photo n'a pu être encodée.
-  Future<List<String>> _encodeNewPhotosBase64(
-      List<Uint8List> photoBytes, List<String> photoTypes,
-      {required List<String> fallback}) async {
-    final newImages = <String>[];
-    int totalBytes = 0;
-    const int maxDocBytes = 900000;
-    for (int i = 0; i < photoBytes.length; i++) {
-      if (totalBytes + photoBytes[i].length > maxDocBytes) break;
-      final ext = photoTypes[i] == 'image/png' ? 'png' : 'jpeg';
-      newImages.add('data:image/$ext;base64,${base64Encode(photoBytes[i])}');
-      totalBytes += photoBytes[i].length;
-    }
-    return newImages.isNotEmpty ? newImages : fallback;
-  }
 
   // ── Sauvegarde ─────────────────────────────────────────────────────────
   Future<void> _save() async {
@@ -206,7 +190,7 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
       final p = widget.property;
 
       // ── Encoder les nouvelles photos si modifiées ─────────────────────────
-      // ── ⚡ QW5 : nouvelles photos → Firebase Storage (fallback base64) ────
+      // ── ⚡ QW5 : nouvelles photos → Firebase Storage (plus de base64) ─────
       List<String> finalImages = p.images; // conserver les anciennes par défaut
       String? newThumbnail = p.thumbnail;  // conserver la miniature par défaut
       if (_photosChanged) {
@@ -244,6 +228,15 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
         }
 
         if (photoBytes.isNotEmpty) {
+          // Session Firebase requise par les règles Storage (redemande le
+          // mot de passe une seule fois si l'utilisateur n'en a pas).
+          final hasSession = await FirebaseSessionService.ensureSession(
+              context, userId: DataService().currentUserId);
+          if (!hasSession) {
+            throw Exception(
+                'Confirmation du mot de passe nécessaire pour envoyer vos photos.');
+          }
+
           // 2. Nouvelle miniature pour les listes (QW4)
           newThumbnail =
               await StorageService.makeThumbnail(photoBytes.first) ??
@@ -252,7 +245,6 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
           // 3. Upload Storage — sous un préfixe horodaté pour ne pas écraser
           //    les anciennes photos avant la réussite complète (atomicité).
           final newStorageImages = <String>[];
-          bool storageOk = true;
           final storage = StorageService();
           final editId = '${p.id}/edit_${DateTime.now().millisecondsSinceEpoch}';
           for (int i = 0; i < photoBytes.length; i++) {
@@ -266,17 +258,13 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
               newStorageImages.add(url);
             } catch (e) {
               if (kDebugMode) debugPrint('[edit] Storage upload #$i failed: $e');
-              if (i == 0) storageOk = false;
-              break;
+              // Plus de repli base64 : rien n'est modifié, l'utilisateur
+              // réessaie (les anciennes photos restent intactes).
+              throw Exception("L'envoi des photos a échoué. Vérifiez votre "
+                  'connexion et réessayez.');
             }
           }
-          if (storageOk && newStorageImages.isNotEmpty) {
-            finalImages = newStorageImages;
-          } else {
-            // FALLBACK HISTORIQUE base64 ci-dessous (code d'origine conservé)
-            finalImages = await _encodeNewPhotosBase64(photoBytes, photoTypes,
-                fallback: p.images);
-          }
+          finalImages = newStorageImages;
         }
       }
       // Build updated model — use PropertyModel constructor directly to allow

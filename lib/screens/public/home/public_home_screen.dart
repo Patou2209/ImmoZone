@@ -20,6 +20,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/property_card.dart';
 import '../../../core/widgets/property_image.dart';
+import '../../../services/storage_service.dart';
+import '../../../services/firebase_session_service.dart';
 import '../../../core/widgets/ad_banner_card.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../../../models/ad_model.dart';
@@ -1490,9 +1492,7 @@ class _HomeTabState extends State<_HomeTab>
     Widget inner;
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = PropertyImage.bytesFor(b64);
-        inner = Image.memory(bytes, width: 42, height: 42, fit: BoxFit.cover,
+        inner = PropertyImage.avatarImage(avatarData, width: 42, height: 42, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _topBarInitials(user));
       } catch (_) {
         inner = _topBarInitials(user);
@@ -3106,9 +3106,7 @@ Widget _buildAvatarActionButton(BuildContext context, UserModel? user) {
   Widget inner;
   if (avatarData != null && avatarData.isNotEmpty) {
     try {
-      final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-      final bytes = PropertyImage.bytesFor(b64);
-      inner = Image.memory(bytes, width: 36, height: 36, fit: BoxFit.cover,
+      inner = PropertyImage.avatarImage(avatarData, width: 36, height: 36, fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => _buildAvatarInitials(user, size: 36));
     } catch (_) {
       inner = _buildAvatarInitials(user, size: 36);
@@ -4512,9 +4510,22 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
       final Uint8List bytes = kIsWeb
           ? await picked.readAsBytes()
           : await File(picked.path).readAsBytes();
-      final ext = picked.name.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
-      final dataUrl = 'data:image/$ext;base64,${base64Encode(bytes)}';
-      final updatedUser = user.copyWith(avatar: dataUrl);
+      // Envoi vers Firebase Storage (plus de base64 dans Firestore)
+      if (!mounted) return;
+      final hasSession =
+          await FirebaseSessionService.ensureSession(context, userId: user.id);
+      if (!hasSession) {
+        throw Exception(
+            'Confirmation du mot de passe nécessaire pour changer votre photo.');
+      }
+      final isPng = picked.name.toLowerCase().endsWith('.png');
+      final avatarUrl = await StorageService().uploadAvatar(
+        userId: user.id,
+        bytes: bytes,
+        contentType: isPng ? 'image/png' : 'image/jpeg',
+        previous: user.avatar,
+      );
+      final updatedUser = user.copyWith(avatar: avatarUrl);
       await _ds.updateUser(updatedUser);
       auth.updateCurrentUserLocally(updatedUser);
       if (mounted) {
@@ -4572,9 +4583,7 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
     Widget avatarInner;
     if (avatarData != null && avatarData.isNotEmpty) {
       try {
-        final b64 = avatarData.contains(',') ? avatarData.split(',').last : avatarData;
-        final bytes = PropertyImage.bytesFor(b64);
-        avatarInner = Image.memory(bytes, width: 100, height: 100, fit: BoxFit.cover,
+        avatarInner = PropertyImage.avatarImage(avatarData, width: 100, height: 100, fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _initialsWidget(user));
       } catch (_) {
         avatarInner = _initialsWidget(user);
@@ -4639,10 +4648,7 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
           InteractiveViewer(
             child: Center(child: Builder(builder: (ctx) {
               try {
-                final b64 = avatarData.contains(',')
-                    ? avatarData.split(',').last : avatarData;
-                final bytes = PropertyImage.bytesFor(b64);
-                return Image.memory(bytes, fit: BoxFit.contain,
+                return PropertyImage.avatarImage(avatarData, fit: BoxFit.contain,
                     width: MediaQuery.of(context).size.width,
                     height: MediaQuery.of(context).size.height);
               } catch (_) {
