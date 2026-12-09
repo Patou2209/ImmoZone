@@ -190,14 +190,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   }
 
   Future<void> _exportParrains() async {
+    // Date de référence : aujourd'hui présélectionné, l'admin peut choisir
+    // n'importe quel jour passé (situation « au » jour choisi).
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: now,
+      helpText: 'Date du rapport des parrains',
+      confirmText: 'Exporter',
+      cancelText: 'Annuler',
+    );
+    if (picked == null || !mounted) return;
     setState(() => _exportingParrains = true);
     String msg;
     bool ok = true;
     try {
-      final count = await ReferralExportService.export(_ds);
+      final count = await ReferralExportService.export(_ds, date: picked);
+      final d = '${picked.day.toString().padLeft(2, '0')}/'
+          '${picked.month.toString().padLeft(2, '0')}/${picked.year}';
       msg = count == 0
-          ? 'Aucun parrain avec des filleuls — fichier vide exporté'
-          : 'Export Excel prêt : $count parrain${count > 1 ? 's' : ''}';
+          ? 'Aucun parrain avec des filleuls au $d — fichier vide exporté'
+          : 'Export Excel au $d : $count parrain${count > 1 ? 's' : ''}';
     } catch (e) {
       ok = false;
       msg = 'Export impossible : ${ErrorHelper.friendly(e)}';

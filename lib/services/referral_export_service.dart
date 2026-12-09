@@ -31,12 +31,20 @@ class ReferralExportService {
 
   /// Construit le fichier et le télécharge (web) ou ouvre la feuille de
   /// partage (Android/iOS). Retourne le nombre de parrains exportés.
-  static Future<int> export(DataService ds) async {
+  ///
+  /// [date] : date de référence choisie par l'admin (défaut : aujourd'hui).
+  /// Colonnes « jour / semaine / mois » et feuilles par période calculées par
+  /// rapport à ce jour ; les filleuls inscrits APRÈS ce jour sont ignorés
+  /// (le fichier montre la situation « au » jour choisi).
+  static Future<int> export(DataService ds, {DateTime? date}) async {
     final users = await ds.getReferralUsersLight();
-    final rows = _buildRows(users);
-    final now = DateTime.now();
-    final excel = _buildWorkbook(rows, now);
-    final fileName = 'parrains_${_stamp(now)}.xlsx';
+    final generatedAt = DateTime.now();
+    final ref = date ?? generatedAt;
+    final refDay = DateTime(ref.year, ref.month, ref.day);
+    final rows = _buildRows(users, refDay.add(const Duration(days: 1)));
+    final excel = _buildWorkbook(rows, refDay, generatedAt);
+    final fileName = 'parrains_au_${_stamp(refDay).split('_').first}'
+        '_${_stamp(generatedAt)}.xlsx';
 
     if (kIsWeb) {
       excel.save(fileName: fileName); // déclenche le téléchargement navigateur
@@ -65,7 +73,7 @@ class ReferralExportService {
   static String _norm(String? code) =>
       (code ?? '').replaceAll(RegExp(r'\s+'), '').toUpperCase();
 
-  static List<_ParrainRow> _buildRows(List<UserModel> users) {
+  static List<_ParrainRow> _buildRows(List<UserModel> users, DateTime cutoff) {
     final byCode = <String, _ParrainRow>{};
     for (final u in users) {
       final code = _norm(u.myReferralCode);
@@ -77,6 +85,7 @@ class ReferralExportService {
       if (code.isEmpty) continue;
       final parrain = byCode[code];
       if (parrain == null || parrain.user.id == u.id) continue;
+      if (!u.createdAt.isBefore(cutoff)) continue; // après le jour choisi
       parrain.filleulDates.add(u.createdAt);
     }
     final rows = byCode.values.where((r) => r.filleulDates.isNotEmpty).toList()
@@ -89,21 +98,28 @@ class ReferralExportService {
 
   // ── Classeur ──────────────────────────────────────────────────────────────
 
-  static xl.Excel _buildWorkbook(List<_ParrainRow> rows, DateTime now) {
+  static xl.Excel _buildWorkbook(
+      List<_ParrainRow> rows, DateTime refDay, DateTime generatedAt) {
     final excel = xl.Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
     excel.rename(defaultSheet, 'Résumé');
     excel.setDefaultSheet('Résumé');
 
-    final today = DateTime(now.year, now.month, now.day);
+    final today = refDay;
     final weekStart = today.subtract(Duration(days: today.weekday - 1));
-    final monthStart = DateTime(now.year, now.month, 1);
+    final monthStart = DateTime(today.year, today.month, 1);
+    final isToday = _sameDay(refDay, generatedAt);
 
     // Résumé
     final resume = excel['Résumé'];
     _header(resume, [
-      'Parrain', 'Téléphone', 'Code', "Aujourd'hui", 'Cette semaine',
-      'Ce mois', 'Total',
+      'Parrain', 'Téléphone', 'Code',
+      isToday ? "Aujourd'hui" : 'Le ${_fmtDay(refDay)}',
+      isToday ? 'Cette semaine' : 'Semaine du ${_fmtDay(weekStart)}',
+      isToday
+          ? 'Ce mois'
+          : 'Mois ${today.month.toString().padLeft(2, '0')}/${today.year}',
+      isToday ? 'Total' : 'Total au ${_fmtDay(refDay)}',
     ]);
     for (final r in rows) {
       final d = r.filleulDates;
@@ -119,12 +135,17 @@ class ReferralExportService {
     }
     resume.appendRow([]);
     resume.appendRow([
-      xl.TextCellValue('Généré le ${_fmtDay(now)} '
-          '${now.hour.toString().padLeft(2, '0')}:'
-          '${now.minute.toString().padLeft(2, '0')}'
-          ' — semaine = du lundi à aujourd\'hui'),
+      xl.TextCellValue('Situation au ${_fmtDay(refDay)} — semaine = du lundi '
+          'au ${_fmtDay(refDay)}, mois = du 1er au ${_fmtDay(refDay)}'),
     ]);
-    _widths(resume, [28, 18, 16, 13, 15, 11, 9]);
+    resume.appendRow([
+      xl.TextCellValue('Généré le ${_fmtDay(generatedAt)} '
+          '${generatedAt.hour.toString().padLeft(2, '0')}:'
+          '${generatedAt.minute.toString().padLeft(2, '0')}'),
+    ]);
+    _widths(resume, isToday
+        ? [28, 18, 16, 13, 15, 11, 9]
+        : [28, 18, 16, 15, 22, 15, 18]);
 
     // Par jour
     final days = [
@@ -215,6 +236,9 @@ class ReferralExportService {
       sheet.setColumnWidth(c, widths[c]);
     }
   }
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
 
   static String _fmtDay(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
