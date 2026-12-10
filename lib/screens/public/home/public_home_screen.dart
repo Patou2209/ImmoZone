@@ -21,7 +21,6 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/property_card.dart';
 import '../../../core/widgets/property_image.dart';
 import '../../../services/storage_service.dart';
-import '../../../services/firebase_session_service.dart';
 import '../../../core/widgets/ad_banner_card.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../../../models/ad_model.dart';
@@ -4511,13 +4510,6 @@ class _UserReglagesScreenState extends State<UserReglagesScreen> {
           ? await picked.readAsBytes()
           : await File(picked.path).readAsBytes();
       // Envoi vers Firebase Storage (plus de base64 dans Firestore)
-      if (!mounted) return;
-      final hasSession =
-          await FirebaseSessionService.ensureSession(context, userId: user.id);
-      if (!hasSession) {
-        throw Exception(
-            'Confirmation du mot de passe nécessaire pour changer votre photo.');
-      }
       final isPng = picked.name.toLowerCase().endsWith('.png');
       final avatarUrl = await StorageService().uploadAvatar(
         userId: user.id,

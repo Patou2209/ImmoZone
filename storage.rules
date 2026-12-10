@@ -21,22 +21,23 @@ service firebase.storage {
     // Photos d'annonces : properties/{propertyId}/photo_X.jpg
     // + sous-dossiers de migration/édition : properties/{id}/migrated/...,
     //   properties/{id}/edit_{ts}/...
+    // ÉCRITURE SANS SESSION (décision produit, 10/12/2026) : les comptes
+    // « téléphone + mot de passe » n'ont pas toujours de session Firebase et
+    // l'app ne redemande plus le mot de passe avant d'envoyer une photo.
+    // Garde-fous conservés : images uniquement, taille maximale.
+    // La SUPPRESSION reste réservée aux sessions Firebase (le nettoyage par
+    // l'app est best-effort : un échec ne bloque rien).
     match /properties/{allPaths=**} {
       allow read: if true;
-      allow create, update: if request.auth != null
-                   && request.resource.size < 5 * 1024 * 1024
+      allow create, update: if request.resource.size < 5 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
-      // Suppression (nettoyage par l'app lors de deleteProperty) :
       allow delete: if request.auth != null;
     }
 
-    // Avatars : avatars/{userId}/avatar_<ts>.jpg — chacun n'écrit QUE
-    // dans son propre dossier (uid de la session = id du document users).
+    // Avatars : avatars/{userId}/avatar_<ts>.jpg
     match /avatars/{userId}/{file} {
       allow read: if true;
-      allow create, update: if request.auth != null
-                   && request.auth.uid == userId
-                   && request.resource.size < 2 * 1024 * 1024
+      allow create, update: if request.resource.size < 2 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
       allow delete: if request.auth != null && request.auth.uid == userId;
     }

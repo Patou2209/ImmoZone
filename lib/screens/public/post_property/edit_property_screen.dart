@@ -10,8 +10,6 @@ import '../../../models/property_model.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../services/storage_service.dart';
-import '../../../services/firebase_session_service.dart';
-import '../../../services/data_service.dart';
 import '../../../core/widgets/property_image.dart';
 
 class EditPropertyScreen extends StatefulWidget {
@@ -228,15 +226,6 @@ class _EditPropertyScreenState extends State<EditPropertyScreen> {
         }
 
         if (photoBytes.isNotEmpty) {
-          // Session Firebase requise par les règles Storage (redemande le
-          // mot de passe une seule fois si l'utilisateur n'en a pas).
-          final hasSession = await FirebaseSessionService.ensureSession(
-              context, userId: DataService().currentUserId);
-          if (!hasSession) {
-            throw Exception(
-                'Confirmation du mot de passe nécessaire pour envoyer vos photos.');
-          }
-
           // 2. Nouvelle miniature pour les listes (QW4)
           newThumbnail =
               await StorageService.makeThumbnail(photoBytes.first) ??

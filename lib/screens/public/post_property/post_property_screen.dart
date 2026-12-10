@@ -13,7 +13,6 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../services/data_service.dart';
 import '../../../services/storage_service.dart';
-import '../../../services/firebase_session_service.dart';
 import '../../../core/widgets/immozone_nav_helper.dart';
 import '../../../core/widgets/recharge_form_widget.dart';
 import '../../payment/payment_screen.dart';
@@ -731,20 +730,6 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
               '${AppConstants.iosReaderMode ? '' : ' Veuillez recharger.'}');
           return;
         }
-      }
-
-      // ── Session Firebase requise pour envoyer les photos vers Storage ───────
-      // (règles Storage : request.auth != null). Si l'utilisateur s'est
-      // connecté avant cette version, on lui redemande son mot de passe une
-      // seule fois. AUCUN débit tant que les photos ne sont pas envoyées.
-      if (!mounted) return;
-      final hasSession = await FirebaseSessionService.ensureSession(
-          context, userId: user.id);
-      if (!hasSession) {
-        if (!mounted) return;
-        setState(() => _submitting = false);
-        _err('Confirmation du mot de passe nécessaire pour envoyer vos photos.');
-        return;
       }
 
       // ── ⚡ QW5 : photos vers Firebase Storage (URLs dans Firestore) ──────────
