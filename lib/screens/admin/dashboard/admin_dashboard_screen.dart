@@ -91,7 +91,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     // L'IndexedStack désactive TickerMode pour les onglets non affichés.
-    _tabVisible = TickerMode.valuesOf(context).enabled;
+    _tabVisible = TickerMode.of(context);
     _syncStreamPause();
   }
 

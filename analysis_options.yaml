@@ -13,6 +13,9 @@ analyzer:
     - android/**
     - ios/**
     - web/**
+    # Plugin vendorisé (in_app_purchase_android 0.5.5) : ses pigeons/ et test/
+    # référencent des dev_dependencies non résolues ici — hors du code de l'app.
+    - third_party/**
 include: package:flutter_lints/flutter.yaml
 
 linter:
