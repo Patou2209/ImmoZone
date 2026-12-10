@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/utils/error_helper.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../services/data_service.dart';
+import '../../../services/firebase_session_service.dart';
 import '../../../services/migration_service.dart';
 import '../../../core/constants/app_constants.dart';
 import '../contacts/admin_contacts_screen.dart';
@@ -895,6 +896,17 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
       ),
     );
     if (confirmed != true || !mounted) return;
+
+    // Session Firebase requise par les règles Storage (redemande le mot de
+    // passe une fois si l'admin n'en a pas) — sinon chaque envoi est refusé.
+    final hasSession = await FirebaseSessionService.ensureSession(
+        context, userId: DataService().currentUserId);
+    if (!hasSession || !mounted) {
+      if (mounted) {
+        _snackErr('Session Firebase requise pour envoyer les photos.');
+      }
+      return;
+    }
 
     setState(() {
       _isMigrating = true;

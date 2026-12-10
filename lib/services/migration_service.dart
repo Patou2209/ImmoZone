@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'storage_service.dart';
 
 /// ⚡ QW5 — Migration one-shot des annonces existantes :
@@ -42,6 +43,18 @@ class MigrationService {
     void Function(String message, int current, int total)? onProgress,
   }) async {
     final result = MigrationResult();
+
+    // Diagnostic en tête de journal : plateforme + session Firebase
+    // (App Check n'est activé que sur Android/iOS ; une session absente ou
+    // une version hors Play Store expliquent la plupart des refus Storage).
+    final fbUser = FirebaseAuth.instance.currentUser;
+    final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
+    onProgress?.call(
+        'ℹ️ Appareil : $platform${kReleaseMode ? '' : ' (version de dev)'}'
+        ' — session Firebase : '
+        '${fbUser == null ? 'AUCUNE (envois refusés)' : fbUser.uid}',
+        0,
+        0);
 
     final snap = await _db.collection('properties').get();
     final docs = snap.docs;
@@ -109,15 +122,19 @@ class MigrationService {
 
           // COPIER → Storage (sous un préfixe dédié à la migration pour ne
           // jamais entrer en collision avec des uploads app).
+          // Réduction avant envoi (≤ 1600 px, JPEG 80) : 3 à 5× plus léger,
+          // évite les envois qui n'aboutissent pas sur connexion lente.
+          final (upBytes, upType) =
+              await StorageService.shrinkForUpload(bytes, contentType);
           final url = await _storage.uploadPropertyPhoto(
             propertyId: '$id/migrated',
             index: p,
-            bytes: bytes,
-            contentType: contentType,
+            bytes: upBytes,
+            contentType: upType,
           );
 
           // VÉRIFIER : présence + taille exacte dans Storage.
-          final verified = await _storage.verifyUpload(url, bytes.length);
+          final verified = await _storage.verifyUpload(url, upBytes.length);
           if (!verified) {
             ok = false;
             result.errors.add('$id/photo_$p : vérification Storage échouée');

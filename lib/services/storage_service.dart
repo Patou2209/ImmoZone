@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
@@ -25,7 +26,67 @@ class StorageService {
   factory StorageService() => _instance;
   StorageService._internal();
 
-  FirebaseStorage get _storage => FirebaseStorage.instance;
+  bool _retryConfigured = false;
+
+  FirebaseStorage get _storage {
+    final s = FirebaseStorage.instance;
+    if (!_retryConfigured) {
+      _retryConfigured = true;
+      // Par défaut le SDK réessaie EN SILENCE jusqu'à 10 min (upload) /
+      // 2 min (opérations) sur certaines erreurs (App Check, réseau…) :
+      // notre délai coupait avant et masquait la vraie cause derrière un
+      // « TimeoutException ». 20 s → la vraie erreur remonte.
+      s.setMaxUploadRetryTime(const Duration(seconds: 20));
+      s.setMaxOperationRetryTime(const Duration(seconds: 20));
+    }
+    return s;
+  }
+
+  /// Envoi commun : délai global [_uploadTimeout] (> délai de réessai du
+  /// SDK) ; en cas de dépassement, l'envoi est ANNULÉ (il ne continue pas
+  /// en arrière-plan) et l'erreur indique l'avancement atteint.
+  static const Duration _uploadTimeout = Duration(seconds: 90);
+
+  Future<String> _put(Reference ref, Uint8List bytes, String contentType) async {
+    final task = ref.putData(
+      bytes,
+      SettableMetadata(
+        contentType: contentType,
+        // Cache CDN/navigateur 30 jours : les fichiers sont immuables (une
+        // modification ré-uploade sous un autre nom).
+        cacheControl: 'public, max-age=2592000',
+      ),
+    );
+    try {
+      await task.timeout(_uploadTimeout);
+    } on TimeoutException {
+      final snap = task.snapshot;
+      try {
+        await task.cancel();
+      } catch (_) {}
+      throw TimeoutException(
+          'Envoi Storage interrompu après ${_uploadTimeout.inSeconds} s '
+          '(${snap.bytesTransferred}/${bytes.length} octets envoyés, '
+          'état ${snap.state.name}) — connexion trop lente ou envoi bloqué');
+    }
+    return ref.getDownloadURL().timeout(const Duration(seconds: 30));
+  }
+
+  /// Côté long max des photos réduites avant envoi (migration).
+  static const int uploadMaxSize = 1600;
+
+  /// Réduit une photo avant envoi (isolate). Retourne (bytes, contentType) :
+  /// JPEG réduit si plus léger, sinon l'originale inchangée.
+  static Future<(Uint8List, String)> shrinkForUpload(
+      Uint8List bytes, String contentType) async {
+    try {
+      final out = await compute(_shrinkPhoto, bytes);
+      if (out != null) return (out, 'image/jpeg');
+    } catch (e) {
+      if (kDebugMode) debugPrint('[StorageService.shrink] $e');
+    }
+    return (bytes, contentType);
+  }
 
   /// Taille max du côté long de la miniature (listes/cartes).
   static const int thumbMaxSize = 360;
@@ -41,20 +102,13 @@ class StorageService {
     required Uint8List bytes,
     String contentType = 'image/jpeg',
   }) async {
-    final ext = contentType == 'image/png' ? 'png' : 'jpg';
+    final ext = contentType == 'image/png'
+        ? 'png'
+        : contentType == 'image/webp'
+            ? 'webp'
+            : 'jpg';
     final ref = _storage.ref('properties/$propertyId/photo_$index.$ext');
-    await ref
-        .putData(
-          bytes,
-          SettableMetadata(
-            contentType: contentType,
-            // Cache CDN/navigateur 30 jours : les photos d'une annonce sont
-            // immuables (une modification ré-uploade sous un autre index/nom).
-            cacheControl: 'public, max-age=2592000',
-          ),
-        )
-        .timeout(const Duration(seconds: 60));
-    return ref.getDownloadURL().timeout(const Duration(seconds: 20));
+    return _put(ref, bytes, contentType);
   }
 
   /// Upload un avatar utilisateur → URL. Nom horodaté (le cache CDN de
@@ -95,16 +149,7 @@ class StorageService {
       String pathNoExt, Uint8List bytes, String contentType) async {
     final ext = contentType == 'image/png' ? 'png' : 'jpg';
     final ref = _storage.ref('$pathNoExt.$ext');
-    await ref
-        .putData(
-          bytes,
-          SettableMetadata(
-            contentType: contentType,
-            cacheControl: 'public, max-age=2592000',
-          ),
-        )
-        .timeout(const Duration(seconds: 60));
-    return ref.getDownloadURL().timeout(const Duration(seconds: 20));
+    return _put(ref, bytes, contentType);
   }
 
   /// Supprime [url] s'il s'agit d'un fichier Storage sous [prefix].
@@ -189,6 +234,29 @@ String? _encodeThumbnail(Uint8List bytes) {
             interpolation: img.Interpolation.average);
     final jpg = img.encodeJpg(resized, quality: StorageService.thumbQuality);
     return 'data:image/jpeg;base64,${base64Encode(jpg)}';
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Fonction TOP-LEVEL pour compute() : réduit une photo avant envoi
+/// (côté long ≤ [StorageService.uploadMaxSize], JPEG qualité 80).
+/// Retourne null si l'image est illisible ou si la version réduite n'est
+/// pas plus légère que l'originale (on envoie alors l'originale).
+Uint8List? _shrinkPhoto(Uint8List bytes) {
+  try {
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) return null;
+    const max = StorageService.uploadMaxSize;
+    final resized = decoded.width <= max && decoded.height <= max
+        ? decoded
+        : decoded.width >= decoded.height
+            ? img.copyResize(decoded,
+                width: max, interpolation: img.Interpolation.average)
+            : img.copyResize(decoded,
+                height: max, interpolation: img.Interpolation.average);
+    final jpg = img.encodeJpg(resized, quality: 80);
+    return jpg.length < bytes.length ? jpg : null;
   } catch (_) {
     return null;
   }
