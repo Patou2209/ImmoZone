@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import '../../../providers/auth_provider.dart' as immo_auth;
 import '../../../providers/property_provider.dart';
+import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/property_image.dart';
 import '../../../models/property_model.dart';
@@ -159,7 +160,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       // (et les requêtes simultanées sont dédupliquées via _adminStatsInflight).
       provider.getStats(forceRefresh: true), // 0
       provider.getPendingProperties(),       // 1
-      _ds.getPendingManualPayments(),        // 2
+      // Build App Store : pas de validation manuelle de paiements
+      AppConstants.appStoreBuild
+          ? Future.value(<PaymentModel>[])
+          : _ds.getPendingManualPayments(),  // 2
     ]);
     if (!mounted) return;
     setState(() {
@@ -953,7 +957,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   ),
 
                   // ── Notification paiements en attente ──────────────────
-                  if (_pendingPayments.isNotEmpty)
+                  // (!appStoreBuild = const → bloc absent du binaire App Store)
+                  if (!AppConstants.appStoreBuild && _pendingPayments.isNotEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -1153,7 +1158,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         ),
                         const SizedBox(height: 12),
 
-                        // ── REMBOURSEMENT ORANGE MONEY (CREDIT direct) ─────
+                        // ── CRÉDIT DIRECT (retiré du build App Store) ──────
+                        if (!AppConstants.appStoreBuild)
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -1212,8 +1218,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         const SizedBox(height: 12),
 
                         // ── HISTORIQUE DES PAIEMENTS (accès permanent) ─────
-                        // C'est ICI que se trouve le bouton "Rembourser" par
-                        // paiement (Orange Money confirmé, non remboursé).
+                        // (retiré du build App Store)
+                        if (!AppConstants.appStoreBuild)
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(

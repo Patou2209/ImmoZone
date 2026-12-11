@@ -70,14 +70,37 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 
   // ── Admin Financier — écran unique ──────────────────────────────────────
+  // appStoreBuild est une CONST : en build App Store, les écrans Financier et
+  // Service Client ne sont jamais référencés → éliminés du binaire.
   Widget _buildFinancierScaffold() {
+    if (AppConstants.appStoreBuild) return _unavailableScaffold();
     return const AdminFinancierHomeScreen();
   }
 
   // ── Admin Service Client — écran unique ─────────────────────────────────
   Widget _buildServiceClientScaffold() {
+    if (AppConstants.appStoreBuild) return _unavailableScaffold();
     return const AdminServiceClientHomeScreen();
   }
+
+  // Écran neutre affiché à la place des espaces de gestion retirés du build
+  // App Store.
+  Widget _unavailableScaffold() => Scaffold(
+        backgroundColor: AppTheme.backgroundColor,
+        appBar: AppBar(title: const Text('ImmoZone',
+            style: TextStyle(fontFamily: 'Poppins'))),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Cet espace de gestion est disponible sur la version Android ou web.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontFamily: 'Poppins', fontSize: 14,
+                  color: AppTheme.textSecondary),
+            ),
+          ),
+        ),
+      );
 
   // ── Admin Marketing — écran unique ──────────────────────────────────────
   Widget _buildMarketingScaffold() {

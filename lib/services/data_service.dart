@@ -2149,6 +2149,9 @@ class DataService {
   // ─── CONFIG PACKS & PAIEMENTS ────────────────────────────────────────────────
 
   List<Map<String, dynamic>> get paymentMethods {
+    // Build App Store : aucun moyen de paiement externe — const → le reste
+    // du getter (et les chaînes des défauts) est éliminé du binaire.
+    if (AppConstants.appStoreBuild) return const [];
     final raw = _prefs?.getString('payment_methods_cache');
     if (raw != null) {
       try {
@@ -2552,6 +2555,7 @@ class DataService {
 
   /// Nombre de paiements manuels en attente via count() — aucun document lu.
   Future<int> getPendingManualPaymentsCount() async {
+    if (AppConstants.appStoreBuild) return 0;
     try {
       final agg = await _paymentsCol
           .where('status', isEqualTo: 'awaiting_manual')
@@ -2755,13 +2759,15 @@ class DataService {
         if (!primedPending) { primedPending = true; return; } // snapshot initial
         refresh(force: true);
       }, onError: (_) {}));
-      subs.add(_paymentsCol
-          .where('status', isEqualTo: 'awaiting_manual')
-          .snapshots()
-          .listen((_) {
-        if (!primedPayments) { primedPayments = true; return; }
-        refresh(force: true);
-      }, onError: (_) {}));
+      if (!AppConstants.appStoreBuild) {
+        subs.add(_paymentsCol
+            .where('status', isEqualTo: 'awaiting_manual')
+            .snapshots()
+            .listen((_) {
+          if (!primedPayments) { primedPayments = true; return; }
+          refresh(force: true);
+        }, onError: (_) {}));
+      }
       pollTimer = Timer.periodic(const Duration(minutes: 5), (_) {
         refresh(force: true);
       });
@@ -2816,6 +2822,7 @@ class DataService {
   // ─── PAIEMENTS MANUELS ───────────────────────────────────────────────────────
 
   Future<List<PaymentModel>> getPendingManualPayments() async {
+    if (AppConstants.appStoreBuild) return const [];
     try {
       final snap = await _paymentsCol
           .where('status', isEqualTo: 'awaiting_manual')
@@ -3100,6 +3107,10 @@ class DataService {
     required String adminName,
     String? reason,
   }) async {
+    // Build App Store : fonctionnalité absente — const → corps éliminé.
+    if (AppConstants.appStoreBuild) {
+      throw UnsupportedError('Indisponible dans cette version');
+    }
     final resp = await http
         .post(
           Uri.parse(

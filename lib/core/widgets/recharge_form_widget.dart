@@ -1,7 +1,9 @@
 // ============================================================================
-// RechargeFormWidget — Formulaire de recharge Mobile Money autonome
+// RechargeFormWidget — Formulaire de recharge autonome
 //
 // Extrait du flux éprouvé de post_property_screen.dart (CAS 4b).
+// Build App Store (APP_STORE_BUILD=true) : seule la branche IAP est compilée,
+// tout le reste du fichier est éliminé du binaire (dead code elimination).
 // À utiliser dans :
 //   • PublicPacksScreen  (bouton "Choisir" d'un pack)
 //   • ProfileScreen      (bouton "Recharger")
@@ -45,10 +47,10 @@ class RechargeDialog extends StatelessWidget {
     final screenH0 = MediaQuery.of(context).size.height;
     final screenW0 = MediaQuery.of(context).size.width;
 
-    // ── iOS natif : recharge EXCLUSIVEMENT via Apple In-App Purchase ────────
-    // (Apple 3.1.1 : aucun moyen de paiement externe pour du contenu
-    // numérique). Android / web : flux mobile money inchangé ci-dessous.
-    if (AppConstants.isIosNative) {
+    // ── iOS : recharge EXCLUSIVEMENT via Apple In-App Purchase (Apple 3.1.1) ─
+    // appStoreBuild est une CONST : en build App Store, tout le code après ce
+    // return est éliminé du binaire à la compilation.
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
       return Dialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),

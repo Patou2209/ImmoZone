@@ -1,34 +1,29 @@
 import 'package:flutter/foundation.dart';
 
 class AppConstants {
-  // ── Apple — détection iOS natif (pour le flux d'achat StoreKit/IAP) ─────────
-  // Sur iOS natif : les recharges passent EXCLUSIVEMENT par In-App Purchase
-  // (Apple 3.1.1) — le mobile money n'est JAMAIS affiché.
-  // Android / web : flux mobile money inchangé.
+  // ── Build App Store ─────────────────────────────────────────────────────────
+  // Constante de COMPILATION : `flutter build ipa --dart-define=APP_STORE_BUILD=true`
+  // Quand elle vaut true, toutes les branches qui en dépendent sont éliminées
+  // du binaire par le compilateur AOT (dead code elimination) — le code et
+  // les chaînes concernés n'existent pas dans l'app compilée.
+  // Par défaut (Android / web / dev) : false → aucun changement.
+  static const bool appStoreBuild = bool.fromEnvironment('APP_STORE_BUILD');
+
+  // ── Détection iOS natif — le flux d'achat passe par StoreKit/IAP ───────────
   static bool get isIosNative =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
-  // ── Apple App Store — gating iOS DÉSACTIVÉ (pivot Option D : IAP) ──────────
-  // Historique : le mode « reader » (true sur iOS natif) masquait tout achat
-  // de crédits suite au 1er rejet 3.1.1. Apple a ensuite refusé le modèle
-  // reader pour les crédits (2e rejet) → décision : se conformer via
-  // In-App Purchase. ÉTAPE 1 : iOS redevient IDENTIQUE à Android (false
-  // partout). ÉTAPE 2 (à venir) : les écrans de recharge iOS basculeront
-  // vers StoreKit/IAP au lieu du mobile money.
-  // ⚠️ NE PAS soumettre à App Review tant que l'IAP n'est pas implémenté :
-  // le paiement mobile money visible sur iOS = rejet 3.1.1 garanti.
-  // Pour réactiver le masquage : remettre
-  //   `!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS`.
+  // ── Ancien mode « reader » — désactivé (l'achat de crédits iOS passe par IAP)
   static bool get iosReaderMode => false;
 
   // App Info
   static const String appName = 'ImmoZone';
-  static const String appVersion = '1.6.11';
+  static const String appVersion = '1.6.12';
   // ⚠️ À incrémenter en même temps que le versionCode de pubspec.yaml !
   // Sert au pop-up « Mise à jour disponible » : si l'admin définit un
   // update_build supérieur, le pop-up s'affiche à chaque lancement
   // jusqu'à ce que le user installe une version >= update_build.
-  static const int appBuildNumber = 123;
+  static const int appBuildNumber = 124;
   static const String playStoreUrl =
       'https://play.google.com/store/apps/details?id=com.immozone.estate';
 
@@ -469,11 +464,15 @@ class AppConstants {
       'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800';
 
   // ── Moyens de paiement par defaut ───────────────────────────────────────
-  static const List<Map<String, String>> defaultPaymentMethods = [
-    {'name': 'M-Pesa (Vodacom)', 'number': '+243 81 000 0001', 'icon': 'mpesa'},
-    {'name': 'Orange Money',     'number': '+243 84 000 0002', 'icon': 'orange'},
-    {'name': 'Airtel Money',     'number': '+243 99 000 0003', 'icon': 'airtel'},
-  ];
+  // Expression const : en build App Store la branche de droite n'est jamais
+  // compilée — ces chaînes sont absentes du binaire iOS.
+  static const List<Map<String, String>> defaultPaymentMethods = appStoreBuild
+      ? []
+      : [
+          {'name': 'M-Pesa (Vodacom)', 'number': '+243 81 000 0001', 'icon': 'mpesa'},
+          {'name': 'Orange Money',     'number': '+243 84 000 0002', 'icon': 'orange'},
+          {'name': 'Airtel Money',     'number': '+243 99 000 0003', 'icon': 'airtel'},
+        ];
 
   // ── Indicatifs pays du monde (pour WhatsApp) ────────────────────────────
   static const List<Map<String, String>> countryCodes = [

@@ -516,6 +516,11 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
   bool _validateStep3() {
     // If user has enough credits, no payment needed
     if (_hasEnoughCredits) return true;
+    // Build App Store : la recharge passe par IAP uniquement
+    if (AppConstants.appStoreBuild) {
+      _err('Veuillez recharger vos crédits avant de continuer.');
+      return false;
+    }
     // If payment is pending admin approval, block progression
     if (_paymentSubmitted) {
       _err('Votre recharge est en attente de validation par l\'administrateur. Vous serez notifié(e) dès qu\'elle sera approuvée.');
@@ -3374,7 +3379,8 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
     // ══════════════════════════════════════════════════════════════════
 
     // Sous-cas 4a : paiement déjà soumis, en attente admin
-    if (_paymentSubmitted) {
+    // (!appStoreBuild est une CONST → bloc éliminé du binaire App Store)
+    if (!AppConstants.appStoreBuild && _paymentSubmitted) {
       return [
         headerCard,
         const SizedBox(height: 16),
@@ -3430,10 +3436,12 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
       ];
     }
 
-    // Sous-cas 4b-iOS : solde insuffisant sur iOS natif → recharge
-    // EXCLUSIVEMENT via Apple In-App Purchase (Apple 3.1.1). Aucun pack
-    // mobile money ni référence de transaction affichés sur iOS.
-    if (AppConstants.isIosNative) {
+    // Sous-cas 4b-iOS : solde insuffisant → recharge EXCLUSIVEMENT via
+    // Apple In-App Purchase (Apple 3.1.1).
+    // appStoreBuild est une CONST : en build App Store ce `return` est
+    // définitif à la compilation → tout le code du flux de recharge classique
+    // situé après (et les méthodes qu'il appelle) est éliminé du binaire.
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
       return [
         headerCard,
         const SizedBox(height: 16),

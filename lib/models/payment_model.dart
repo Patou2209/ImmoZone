@@ -1,3 +1,5 @@
+import '../core/constants/app_constants.dart';
+
 class PaymentModel {
   final String id;
   final String userId;
@@ -43,7 +45,11 @@ class PaymentModel {
     this.refundAmount,
   });
 
-  bool get isPending => status == 'pending' || status == 'awaiting_manual';
+  // Build App Store : le statut de validation manuelle n'existe pas (const →
+  // la chaîne est éliminée du binaire).
+  bool get isPending => AppConstants.appStoreBuild
+      ? status == 'pending'
+      : (status == 'pending' || status == 'awaiting_manual');
   bool get isConfirmed => status == 'confirmed';
   bool get isFailed => status == 'failed' || status == 'cancelled';
   bool get isRefunded => refundStatus == 'refunded';
@@ -59,6 +65,11 @@ class PaymentModel {
   }
 
   String get operatorLabel {
+    // Build App Store : seul l'opérateur Apple est connu — const → les
+    // libellés des autres opérateurs sont éliminés du binaire.
+    if (AppConstants.appStoreBuild) {
+      return operator == 'apple_iap' ? 'App Store (Apple)' : operator;
+    }
     switch (operator) {
       case 'mpesa': return 'M-Pesa';
       case 'orange_money': return 'Orange Money';
@@ -70,6 +81,15 @@ class PaymentModel {
   }
 
   String get statusLabel {
+    if (AppConstants.appStoreBuild) {
+      switch (status) {
+        case 'pending': return 'En attente';
+        case 'confirmed': return 'Confirmé';
+        case 'failed': return 'Échoué';
+        case 'cancelled': return 'Annulé';
+        default: return status;
+      }
+    }
     switch (status) {
       case 'pending': return 'En attente';
       case 'confirmed': return 'Confirmé';
