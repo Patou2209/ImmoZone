@@ -72,14 +72,19 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   // ── Admin Financier — écran unique ──────────────────────────────────────
   // appStoreBuild est une CONST : en build App Store, les écrans Financier et
   // Service Client ne sont jamais référencés → éliminés du binaire.
+  // isIosNative : jamais affichés sur iOS, même sans le flag.
   Widget _buildFinancierScaffold() {
-    if (AppConstants.appStoreBuild) return _unavailableScaffold();
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
+      return _unavailableScaffold();
+    }
     return const AdminFinancierHomeScreen();
   }
 
   // ── Admin Service Client — écran unique ─────────────────────────────────
   Widget _buildServiceClientScaffold() {
-    if (AppConstants.appStoreBuild) return _unavailableScaffold();
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
+      return _unavailableScaffold();
+    }
     return const AdminServiceClientHomeScreen();
   }
 

@@ -160,8 +160,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       // (et les requêtes simultanées sont dédupliquées via _adminStatsInflight).
       provider.getStats(forceRefresh: true), // 0
       provider.getPendingProperties(),       // 1
-      // Build App Store : pas de validation manuelle de paiements
-      AppConstants.appStoreBuild
+      // Build App Store / iOS : pas de validation manuelle de paiements
+      (AppConstants.appStoreBuild || AppConstants.isIosNative)
           ? Future.value(<PaymentModel>[])
           : _ds.getPendingManualPayments(),  // 2
     ]);
@@ -957,8 +957,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   ),
 
                   // ── Notification paiements en attente ──────────────────
-                  // (!appStoreBuild = const → bloc absent du binaire App Store)
-                  if (!AppConstants.appStoreBuild && _pendingPayments.isNotEmpty)
+                  // (!appStoreBuild = const → bloc absent du binaire App Store ;
+                  //  !isIosNative → jamais affiché sur iOS, même sans le flag)
+                  if (!AppConstants.appStoreBuild &&
+                      !AppConstants.isIosNative &&
+                      _pendingPayments.isNotEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -1158,8 +1161,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         ),
                         const SizedBox(height: 12),
 
-                        // ── CRÉDIT DIRECT (retiré du build App Store) ──────
-                        if (!AppConstants.appStoreBuild)
+                        // ── CRÉDIT DIRECT (retiré du build App Store + iOS) ─
+                        if (!AppConstants.appStoreBuild &&
+                            !AppConstants.isIosNative)
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -1218,8 +1222,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         const SizedBox(height: 12),
 
                         // ── HISTORIQUE DES PAIEMENTS (accès permanent) ─────
-                        // (retiré du build App Store)
-                        if (!AppConstants.appStoreBuild)
+                        // (retiré du build App Store + iOS)
+                        if (!AppConstants.appStoreBuild &&
+                            !AppConstants.isIosNative)
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(

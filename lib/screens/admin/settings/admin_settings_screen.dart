@@ -104,9 +104,11 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
   @override
   void initState() {
     super.initState();
-    // 5 onglets en build App Store (pas d'onglet Paiements), 6 sinon
+    // 5 onglets en build App Store ou sur iOS (pas d'onglet Paiements), 6 sinon
     _tabCtrl = TabController(
-        length: AppConstants.appStoreBuild ? 5 : 6, vsync: this);
+        length: (AppConstants.appStoreBuild || AppConstants.isIosNative)
+            ? 5 : 6,
+        vsync: this);
     _initControllers();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
@@ -362,16 +364,16 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
           isScrollable: true,
           tabAlignment: TabAlignment.start,
           labelStyle: const TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700, fontSize: 11),
-          // Build App Store : l'onglet « Paiements » n'existe pas
-          // (appStoreBuild = const → éliminé du binaire à la compilation).
-          tabs: const [
-            Tab(icon: Icon(Icons.tune_rounded, size: 16), text: 'Plateforme'),
-            Tab(icon: Icon(Icons.inventory_2_outlined, size: 16), text: 'Packs'),
-            if (!AppConstants.appStoreBuild)
-              Tab(icon: Icon(Icons.phone_android, size: 16), text: 'Paiements'),
-            Tab(icon: Icon(Icons.map_outlined, size: 16), text: 'Zones'),
-            Tab(icon: Icon(Icons.campaign_rounded, size: 16), text: 'Message'),
-            Tab(icon: Icon(Icons.local_offer_rounded, size: 16), text: 'Promotions'),
+          // Build App Store : l'onglet « Paiements » n'existe pas (const →
+          // éliminé du binaire) ; sur iOS il est aussi masqué à l'exécution.
+          tabs: [
+            const Tab(icon: Icon(Icons.tune_rounded, size: 16), text: 'Plateforme'),
+            const Tab(icon: Icon(Icons.inventory_2_outlined, size: 16), text: 'Packs'),
+            if (!AppConstants.appStoreBuild && !AppConstants.isIosNative)
+              const Tab(icon: Icon(Icons.phone_android, size: 16), text: 'Paiements'),
+            const Tab(icon: Icon(Icons.map_outlined, size: 16), text: 'Zones'),
+            const Tab(icon: Icon(Icons.campaign_rounded, size: 16), text: 'Message'),
+            const Tab(icon: Icon(Icons.local_offer_rounded, size: 16), text: 'Promotions'),
           ],
         ),
       ),
@@ -382,7 +384,8 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen>
               children: [
                 _buildPlatformTab(),
                 _buildPacksTab(),
-                if (!AppConstants.appStoreBuild) _buildPaymentsTab(),
+                if (!AppConstants.appStoreBuild && !AppConstants.isIosNative)
+                  _buildPaymentsTab(),
                 _buildZonesTab(),
                 _buildMessageTab(),
                 _buildPromotionsTab(),

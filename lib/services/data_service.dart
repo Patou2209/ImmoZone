@@ -2151,7 +2151,7 @@ class DataService {
   List<Map<String, dynamic>> get paymentMethods {
     // Build App Store : aucun moyen de paiement externe — const → le reste
     // du getter (et les chaînes des défauts) est éliminé du binaire.
-    if (AppConstants.appStoreBuild) return const [];
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) return const [];
     final raw = _prefs?.getString('payment_methods_cache');
     if (raw != null) {
       try {
@@ -2555,7 +2555,7 @@ class DataService {
 
   /// Nombre de paiements manuels en attente via count() — aucun document lu.
   Future<int> getPendingManualPaymentsCount() async {
-    if (AppConstants.appStoreBuild) return 0;
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) return 0;
     try {
       final agg = await _paymentsCol
           .where('status', isEqualTo: 'awaiting_manual')
@@ -2822,7 +2822,7 @@ class DataService {
   // ─── PAIEMENTS MANUELS ───────────────────────────────────────────────────────
 
   Future<List<PaymentModel>> getPendingManualPayments() async {
-    if (AppConstants.appStoreBuild) return const [];
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) return const [];
     try {
       final snap = await _paymentsCol
           .where('status', isEqualTo: 'awaiting_manual')
@@ -3107,8 +3107,8 @@ class DataService {
     required String adminName,
     String? reason,
   }) async {
-    // Build App Store : fonctionnalité absente — const → corps éliminé.
-    if (AppConstants.appStoreBuild) {
+    // Build App Store / iOS : fonctionnalité absente — const → corps éliminé.
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
       throw UnsupportedError('Indisponible dans cette version');
     }
     final resp = await http

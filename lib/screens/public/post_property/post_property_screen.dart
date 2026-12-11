@@ -516,8 +516,8 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
   bool _validateStep3() {
     // If user has enough credits, no payment needed
     if (_hasEnoughCredits) return true;
-    // Build App Store : la recharge passe par IAP uniquement
-    if (AppConstants.appStoreBuild) {
+    // Build App Store / iOS : la recharge passe par IAP uniquement
+    if (AppConstants.appStoreBuild || AppConstants.isIosNative) {
       _err('Veuillez recharger vos crédits avant de continuer.');
       return false;
     }
@@ -3380,7 +3380,9 @@ class _PostPropertyScreenState extends State<PostPropertyScreen> {
 
     // Sous-cas 4a : paiement déjà soumis, en attente admin
     // (!appStoreBuild est une CONST → bloc éliminé du binaire App Store)
-    if (!AppConstants.appStoreBuild && _paymentSubmitted) {
+    if (!AppConstants.appStoreBuild &&
+        !AppConstants.isIosNative &&
+        _paymentSubmitted) {
       return [
         headerCard,
         const SizedBox(height: 16),
